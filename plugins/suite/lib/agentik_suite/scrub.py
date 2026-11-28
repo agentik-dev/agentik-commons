@@ -109,8 +109,9 @@ PLAIN_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")  # row fk6 R1: a foreign v
 WHOLE_BEFORE = r"(?<![\w.-])"
 WHOLE_AFTER = r"(?![\w-]|\.\w)"
 # row sv1: a named version has its own bounds: a `-` or `_` may come before it, and a file suffix
-# (`.tgz`) after it, but no letter, digit or `.` before it and no `-`, `_` or `.` and digit after it
-VERSION_BEFORE = r"(?:(?<![^\W_])(?<!\.)|(?<=[vV])(?<![\w.-][vV]))"
+# (`.tgz`) after it, but no letter, digit or `.` before it and no `-`, `_` or `.` and digit after it;
+# row sv2: so too a lone `v` before it, which stays in place (`zipkit-v<version>`, `x_v<version>`)
+VERSION_BEFORE = r"(?:(?<![^\W_])(?<!\.)|(?<=[vV])(?<![^\W_][vV])(?<!\.[vV]))"
 VERSION_AFTER = r"(?![\w-]|\.\d)"
 
 SECRET_NAME = (r"[A-Za-z0-9_.-]*(?:password|passphrase|secret|token|api[_-]?key|credential"

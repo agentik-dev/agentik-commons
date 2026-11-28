@@ -811,6 +811,16 @@ class JoinedVersionTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.scrubbed(text), text)
 
+    def test_sv2_a_lone_v_after_a_dash_or_underscore(self):
+        for text in ("zipkit-v%s.tgz", "x_v%s", "tool-V%s.tar.gz"):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text % "0.12.6-acme.1"), text % "<source-1>")
+
+    def test_sv2_a_v_after_a_letter_digit_or_dot_stays(self):
+        for text in ("rev0.12.6-acme.1", "dev0.12.6-acme.1", "1v0.12.6-acme.1", "a.v0.12.6-acme.1"):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text), text)
+
 
 if __name__ == "__main__":
     unittest.main()
