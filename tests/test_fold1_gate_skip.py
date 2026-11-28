@@ -1,5 +1,4 @@
-"""Row fold1-bounded-gate-skip: inside a gate job, bounded --load skips its load rule and says so.
-The load and the idle share are faked, and no case waits more than a second."""
+"""Row fold1-bounded-gate-skip: in a gate job bounded skips its load rule; the load is faked."""
 import os
 import subprocess
 import sys
@@ -15,8 +14,7 @@ def run(job, *opts):
                BOUNDED_LOAD_MAX="0.3", BOUNDED_GRACE="0.5")
     for name in ("BOUNDED_DEPTH", "BOUNDED_IDLE_FLOOR", "CLAUDE_SESSION_GATE_JOB"):
         env.pop(name, None)
-    if job is not None:
-        env["CLAUDE_SESSION_GATE_JOB"] = job
+    env.update({} if job is None else {"CLAUDE_SESSION_GATE_JOB": job})
     done = subprocess.run([sys.executable, str(SCRIPT), *opts, "--", "true"], env=env,
                           capture_output=True, text=True, timeout=10)
     return done.returncode, done.stderr.splitlines()
@@ -38,7 +36,3 @@ class GateSkip(unittest.TestCase):
 
     def test_no_load_flag_prints_nothing(self):
         self.assertEqual(run("20261128-101500-1"), (0, []))
-
-
-if __name__ == "__main__":
-    unittest.main()
