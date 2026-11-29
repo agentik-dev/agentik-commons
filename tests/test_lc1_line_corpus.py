@@ -3,10 +3,12 @@ runs. `faults` reads the file's shape. `prove` has bash and zsh run each line wi
 under every name in `words`, and compares what ran with the entry's `holds`. No reader of shell
 lines has a part in either. scripts/sync places the file only in a repo that already has it."""
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -48,15 +50,21 @@ BARRED = (
 DEV_NULL = re.compile(r"(?:(?<=[\s<>])|^)/dev/null(?=[\s;&|)]|$)")
 
 LIMIT = 10
+GRACE = 5  # seconds that killed processes have to end
+SAID = 1 << 16  # the characters of a run's error text that are read
+# The least number of the descriptor that shows a run's processes are there: above any a line
+# names in a redirection, and above those a shell takes for itself.
+HELD = 100
 FLAGS = {"bash": ["--noprofile", "--norc"], "zsh": ["-f"]}
 LINKS = ("sh", "bash", "zsh", "env")
 # Builtins alone, stdin never read: a line may have a shell read its script from the same stdin.
+# `SEEN` is the run's own folder of records.
 # `set -C` keeps a second command with the same pid from writing over the first one's record.
 STAND_IN = r"""#!/bin/sh
-seen=@SEEN@
+: "${SEEN:?the folder for records has no name}"
 set -C
 n=0
-until { printf '%s\000' "${0##*/}" "$@" >"$seen/$$.$n"; } 2>/dev/null; do
+until { printf '%s\000' "${0##*/}" "$@" >"$SEEN/$$.$n"; } 2>/dev/null; do
 	n=$((n + 1))
 	[ "$n" -lt 100 ] || { echo "stand-in: no record written" >&2; exit 99; }
 done
@@ -147,14 +155,12 @@ def faults(data):
 
 
 def build(top, words, stand_in):
-    """Under `top`, what every run of a proof shares: the folder of records, and for each exit
-    code the one stand-in and the folder `PATH` names. They are written once, since macOS takes
-    far longer to start a script it has not seen before."""
-    (top / "seen").mkdir()
+    """Under `top`, what every run of a proof shares: for each exit code, the one stand-in and the
+    folder `PATH` names. They are written once, since macOS takes far longer to start a script it
+    has not seen before."""
     for code in (0, 1):
         script, folder = top / ("stand-in-%d" % code), top / ("path-%d" % code)
-        script.write_text(stand_in.replace("@SEEN@", shlex.quote(str(top / "seen")))
-                          .replace("@EXIT@", str(code)))
+        script.write_text(stand_in.replace("@EXIT@", str(code)))
         script.chmod(0o755)
         folder.mkdir()
         for word in words:
@@ -165,47 +171,74 @@ def build(top, words, stand_in):
                 (folder / link).symlink_to(found)
 
 
+def closed(end, by):
+    """Whether the pipe whose read end is `end` is closed by the time `by`: no process has its
+    write end any more."""
+    left = by - time.monotonic()
+    while left > 0 and select.select([end], [], [], left)[0]:
+        if not os.read(end, 4096):
+            return True
+        left = by - time.monotonic()
+    return False
+
+
 def run(top, shell, line, code, limit):
     """({the commands `shell` ran for `line`, each a tuple of its words}, what went wrong or None),
-    each stand-in exiting `code`, in folders of this run's own."""
+    each stand-in exiting `code`, in folders of this run's own. A run ends when all its processes
+    have: each inherits the write end of a pipe, and no record is read before the pipe closes."""
     with tempfile.TemporaryDirectory(dir=top) as own:
-        for folder in ("home", "work", "tmp"):
+        for folder in ("home", "work", "tmp", "seen"):
             os.mkdir(os.path.join(own, folder))
         path = top / ("path-%d" % code)
-        # the two last names keep a shell's own here-document files in the run's folder
-        env = {"PATH": str(path), "HOME": os.path.join(own, "home"),
+        # TMPDIR and TMPPREFIX keep a shell's own here-document files in the run's folder
+        env = {"PATH": str(path), "HOME": os.path.join(own, "home"), "SEEN": os.path.join(own, "seen"),
                "TMPDIR": os.path.join(own, "tmp"), "TMPPREFIX": os.path.join(own, "tmp", "zsh")}
-        wrong = None
         with open(os.path.join(own, "said"), "w+", errors="replace") as said:
-            proc = subprocess.Popen([str(path / shell), *FLAGS[shell], "-c", line],
-                                    cwd=os.path.join(own, "work"), env=env, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=said, start_new_session=True)
+            end, low = os.pipe()
+            held = fcntl.fcntl(low, fcntl.F_DUPFD_CLOEXEC, HELD)
+            os.close(low)
             try:
-                proc.wait(timeout=limit)
-            except subprocess.TimeoutExpired:
-                wrong = "past the limit of %g s" % limit
+                try:
+                    proc = subprocess.Popen([str(path / shell), *FLAGS[shell], "-c", line],
+                                            cwd=os.path.join(own, "work"), env=env,
+                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                            stderr=said, start_new_session=True, pass_fds=(held,))
+                finally:
+                    os.close(held)
+                by = time.monotonic() + limit
+                try:
+                    if closed(end, by):  # so the shell has ended too, or a line closed its descriptor
+                        with contextlib.suppress(subprocess.TimeoutExpired):
+                            proc.wait(max(0, by - time.monotonic()))
+                finally:
+                    late = proc.returncode is None
+                    if late:  # the shell is not reaped, so the group's id is still its own
+                        with contextlib.suppress(OSError):
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
+                ended = closed(end, time.monotonic() + GRACE)
             finally:
-                if proc.returncode is None:  # not reaped, so the group's id is still its own
-                    with contextlib.suppress(OSError):
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
+                os.close(end)
             said.seek(0)
-            error = said.readline().strip()
+            errors, more = said.read(SAID), said.read(1)
+        ran = set()
+        for record in Path(own, "seen").iterdir() if ended else ():
+            ran.add(tuple(record.read_bytes().decode("utf-8", "surrogateescape").split("\0")[:-1]))
+    if late:
+        wrong = "past the limit of %g s" % limit
+        return ran, wrong if ended else wrong + ", and a process of it is still running"
     # A line a shell cannot read runs nothing and would pass as one that holds nothing.
-    if not wrong and error:
-        wrong = "an error: %s" % error
-    if not wrong and proc.returncode < 0:
-        wrong = "ended by signal %d" % -proc.returncode
-    ran = set()
-    for record in (top / "seen").iterdir():
-        ran.add(tuple(record.read_bytes().decode("utf-8", "surrogateescape").split("\0")[:-1]))
-        record.unlink()
-    return ran, wrong
+    if errors.strip():
+        return ran, "an error: %s" % errors.strip().splitlines()[0].strip()
+    if more:
+        return ran, "an error: its first %d characters are blank" % SAID
+    return ran, "ended by signal %d" % -proc.returncode if proc.returncode < 0 else None
 
 
 def prove(data, shell, limit=LIMIT, stand_in=STAND_IN):
     """Where a run by `shell` differs from the file, [] where none does; a file with a fault
-    gives its faults, and none of its lines is run."""
+    gives its faults, and none of its lines is run. An error the line itself hides, as one sent to
+    /dev/null, is not seen."""
     found = faults(data)
     if found:
         return found
@@ -383,6 +416,42 @@ class ProofTest(unittest.TestCase):
                         self.assertTrue(text.startswith("red: %s, stand-ins exiting %d: an error: "
                                                         % (shell, code)), text)
 
+    def test_an_error_after_a_blank_line_is_reported(self):
+        for shell in FLAGS:
+            for line, part in (("echo >&2\nmimzo two (", ""),
+                               ("echo >&2; quorble one", "quorble")):
+                with self.subTest(shell=shell, line=line):
+                    need(self, shell)
+                    found = prove(made(("red", line, [])), shell)
+                    self.assertEqual(len(found), 2, found)
+                    for text in found:
+                        self.assertRegex(text, r"\Ared: .*: an error: \S.*" + part)
+
+    def test_blank_errors_pass_up_to_the_bound(self):
+        need(self, "bash")
+        line = made(("red", "echo >&2; echo ' ' >&2", []))
+        self.assertEqual(prove(line, "bash"), [])
+        with mock.patch.dict(globals(), SAID=2):
+            self.assertEqual(prove(line, "bash"), ["red: bash, stand-ins exiting %d: an error: its first 2 "
+                                                   "characters are blank" % code for code in (0, 1)])
+
+    def test_a_shell_that_ends_first_keeps_its_records_in_its_own_run(self):
+        # zsh itself is the last part of a pipe, so it ends at `exit` before mimzo has its record
+        numbers = ("one", "two", "three", "four", "five", "six")
+        one, six = ["mimzo", "one"], [["zanby", number] for number in numbers]
+
+        def pair(red, blue):
+            return made(("red", "mimzo one | exit", red),
+                        ("blue", "; ".join("zanby " + number for number in numbers), blue))
+        for shell in FLAGS:
+            for again in range(3):
+                with self.subTest(shell=shell, again=again):
+                    need(self, shell)
+                    self.assertEqual(prove(pair([one], six), shell), [])
+                    self.assertEqual(prove(pair([], [*six, one]), shell),
+                                     ["red: %s ran %s, which holds lacks" % (shell, one),
+                                      "blue: %s never ran %s, which holds names" % (shell, one)])
+
     def test_a_record_keeps_each_word_whole(self):
         # an empty word, a newline, and two commands of a pipe, each in a record of its own
         holds = [["mimzo", "", "a\nb", "c d"], ["zanby"]]
@@ -392,11 +461,15 @@ class ProofTest(unittest.TestCase):
                 self.assertEqual(prove(made(("red", "mimzo '' 'a\nb' 'c d' | zanby", holds)), shell), [])
 
     def test_a_run_past_the_limit_is_a_failure_and_leaves_no_process(self):
-        groups, popen = [], subprocess.Popen
+        groups, reaped, popen, killpg = [], [], subprocess.Popen, os.killpg
 
         def spy(*args, **kw):
             groups.append(popen(*args, **kw))
             return groups[-1]
+
+        def kill(group, number):
+            reaped.append([proc.returncode for proc in groups if proc.pid == group])
+            killpg(group, number)
 
         def gone(check, number):
             end = time.monotonic() + 10
@@ -410,27 +483,44 @@ class ProofTest(unittest.TestCase):
                 time.sleep(0.02)
             return False
 
+        # zsh becomes the second line's zanby, so its first process ends before mimzo does
         for shell in FLAGS:
-            with self.subTest(shell=shell), tempfile.TemporaryDirectory() as tmp:
-                need(self, shell)
-                pids = Path(tmp, "pids")
-                # it says its pid, then has a child of its own sleep past the limit
-                slow = "#!/bin/sh\necho $$ >>%s\n/bin/sleep 60\nexit 0\n" % shlex.quote(str(pids))
-                del groups[:]
-                begun = time.monotonic()
-                with mock.patch.object(subprocess, "Popen", side_effect=spy):
-                    found = prove(made(("red", "mimzo one; zanby two", [])), shell, limit=2, stand_in=slow)
-                self.assertLess(time.monotonic() - begun, 30)
-                self.assertEqual(found, ["red: %s, stand-ins exiting %d: past the limit of 2 s" % (shell, code)
-                                         for code in (0, 1)])
-                started = [int(pid) for pid in pids.read_text().split()]
-                # on a busy machine one stand-in may not start inside the limit, never both
-                self.assertIn(len(started), (1, 2))
-                self.assertEqual(len(groups), 2)
-                for proc in groups:
-                    self.assertTrue(gone(os.killpg, proc.pid), "the group %d is still there" % proc.pid)
-                for pid in started:
-                    self.assertTrue(gone(os.kill, pid), "the stand-in %d is still there" % pid)
+            for line in ("mimzo one; zanby two", "mimzo one | exec zanby two"):
+                with self.subTest(shell=shell, line=line), tempfile.TemporaryDirectory() as tmp:
+                    need(self, shell)
+                    pids = Path(tmp, "pids")
+                    # mimzo says its pid, then has a child of its own sleep past the limit
+                    slow = ('#!/bin/sh\n[ "$1" = one ] || exit 0\necho $$ >>%s\n/bin/sleep 60\nexit 0\n'
+                            % shlex.quote(str(pids)))
+                    del groups[:], reaped[:]
+                    begun = time.monotonic()
+                    with mock.patch.object(subprocess, "Popen", side_effect=spy), \
+                            mock.patch.object(os, "killpg", side_effect=kill):
+                        found = prove(made(("red", line, [])), shell, limit=2, stand_in=slow)
+                    self.assertLess(time.monotonic() - begun, 30)
+                    self.assertEqual(found, ["red: %s, stand-ins exiting %d: past the limit of 2 s" % (shell, code)
+                                             for code in (0, 1)])
+                    # each kill was before the shell was reaped, while the group's id was its own
+                    self.assertEqual(reaped, [[None], [None]])
+                    started = [int(pid) for pid in pids.read_text().split()]
+                    # on a busy machine one stand-in may not start inside the limit, never both
+                    self.assertIn(len(started), (1, 2))
+                    self.assertEqual(len(groups), 2)
+                    for proc in groups:
+                        self.assertTrue(gone(os.killpg, proc.pid), "the group %d is still there" % proc.pid)
+                    for pid in started:
+                        self.assertTrue(gone(os.kill, pid), "the stand-in %d is still there" % pid)
+
+    def test_no_record_is_read_while_a_process_is_left(self):
+        # The kill is made to reach the shell alone. The stand-in, its record written, ends by itself.
+        need(self, "bash")
+        slow = STAND_IN.replace("exit @EXIT@", "/bin/sleep 6")
+        self.assertNotEqual(slow, STAND_IN)
+        with tempfile.TemporaryDirectory() as tmp:
+            build(Path(tmp), ["mimzo"], slow)
+            with mock.patch.dict(globals(), GRACE=0.2), mock.patch.object(os, "killpg", os.kill):
+                self.assertEqual(run(Path(tmp), "bash", "mimzo one; echo red", 0, 2),
+                                 (set(), "past the limit of 2 s, and a process of it is still running"))
 
 
 class SyncTest(unittest.TestCase):
