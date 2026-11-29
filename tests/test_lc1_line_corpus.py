@@ -456,10 +456,11 @@ class ProofTest(unittest.TestCase):
                         own = os.path.dirname(work)
                         owns.append(own)
                         self.assertEqual(os.path.dirname(own), str(top))
-                        # the names first, so a failure never prints this machine's own values
-                        self.assertEqual(sorted(env), ["HOME", "PATH", "SEEN", "TMPDIR", "TMPPREFIX"])
-                        self.assertEqual(env, {"PATH": str(path), "HOME": own + "/home", "SEEN": own + "/seen",
-                                               "TMPDIR": own + "/tmp", "TMPPREFIX": own + "/tmp/zsh"})
+                        wanted = {"PATH": str(path), "HOME": own + "/home", "SEEN": own + "/seen",
+                                  "TMPDIR": own + "/tmp", "TMPPREFIX": own + "/tmp/zsh"}
+                        # a failure names the variables that differ and prints no value
+                        self.assertEqual([name for name in sorted({*env, *wanted})
+                                          if env.get(name) != wanted.get(name)], [])
                         self.assertEqual(set(os.listdir(own)), {"home", "seen", "tmp", "work", "said"})
                         for folder in ("home", "seen", "tmp", "work"):
                             self.assertEqual(os.listdir(os.path.join(own, folder)), [])
