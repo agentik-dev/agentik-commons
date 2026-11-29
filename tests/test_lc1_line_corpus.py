@@ -38,15 +38,21 @@ TAKEN = frozenset("""
     unhash unlimit unset unsetopt until vared wait whence where which while zle zmodload zparseopts
     zsh zstyle""".split())
 # R3, as far as a line's text shows it, quoted or not. `kill` is the one builtin that reaches
-# a process outside the line's own.
+# a process outside the line's own. `command -p` and `env -i` get past the built `PATH`, and a
+# shell's options can have it read startup files. These rules do not catch every spelling: a
+# reader of the file is the rest of the guard.
 BARRED = (
     (r"~", "holds a ~"),
     (r"\.\.", "holds a .."),
     (r"(?<![&<>])&(?![&>])", "holds a lone &, a background job"),
     (r"[<>]\(", "holds a process substitution, a background job"),
     (r"\b(?:while|until|wait|sleep|coproc|kill)\b", "holds while, until, wait, sleep, coproc or kill"),
+    (r"\b(?:command|env)[ \t]+-", "holds command or env with an option"),
+    (r"\b(?:sh|bash|zsh)[ \t]+(?:-c[ \t]+)*(?!-c(?:\s|$))[-+]", "holds sh, bash or zsh with an option other than -c"),
     (r"[^\n\t -\x7e]", "holds a character that is not printable ASCII, a newline or a tab"),
 )
+# What the rules' second reading of a line leaves out: line continuations, quotes and backslashes.
+QUOTING = re.compile(r"""\\\n|['"\\]""")
 DEV_NULL = re.compile(r"(?:(?<=[\s<>])|^)/dev/null(?=[\s;&|)]|$)")
 
 LIMIT = 10
@@ -141,8 +147,10 @@ def faults(data):
             found.append("%s: the id is there twice" % name)
         ids.append(name)
         if isinstance(line, str) and line.strip():
-            found += ["%s: the line %s" % (name, what) for shape, what in BARRED if re.search(shape, line)]
-            if "/" in DEV_NULL.sub("", line):
+            readings = (line, QUOTING.sub("", line))
+            found += ["%s: the line %s" % (name, what) for shape, what in BARRED
+                      if any(re.search(shape, text) for text in readings)]
+            if any("/" in DEV_NULL.sub("", text) for text in readings):
                 found.append("%s: the line holds a / outside /dev/null" % name)
         else:
             found.append("%s: the line is not a text" % name)
@@ -310,7 +318,10 @@ class ShapeTest(unittest.TestCase):
     def test_a_good_file(self):
         self.assertEqual(faults(made(self.GOOD)), [])
         for line in ("mimzo one >/dev/null", "mimzo </dev/null 2>/dev/null; zanby", "(mimzo >/dev/null)",
-                     "mimzo one && zanby 2>&1 >out", "mimzo &>out", "mimzo awaits", "mimzo one.two"):
+                     "mimzo one && zanby 2>&1 >out", "mimzo &>out", "mimzo awaits", "mimzo one.two",
+                     "sh -c mimzo", "bash -c 'mimzo -l'; zsh  -c 'zanby' -l", "sh -c\tmimzo", "sh <<< mimzo",
+                     "env COLOUR=red mimzo -i", "command mimzo -p", "exec mimzo one", "mimzo \\\n >/dev/null",
+                     "echo 'mimzo' \\; </dev/null"):
             with self.subTest(line=line):
                 self.assertEqual(faults(made(("red", line, []))), [])
 
@@ -347,8 +358,17 @@ class ShapeTest(unittest.TestCase):
         job = "red: the line holds a lone &, a background job"
         word = "red: the line holds while, until, wait, sleep, coproc or kill"
         path = "red: the line holds a / outside /dev/null"
+        dots = "red: the line holds a .."
+        option = "red: the line holds command or env with an option"
+        shell = "red: the line holds sh, bash or zsh with an option other than -c"
         for line, fault in (
-                ("mimzo ..", "red: the line holds a .."),
+                ("mimzo ..", dots), ('cd "."".";', dots), ('cd ".".', dots), ("cd .\\\n.", dots),
+                ("k'i'll one", word), ('mimzo; "kill" one', word), ("k\\ill one", word), ("wa\\\nit", word),
+                ("command -p mimzo", option), ("env -i mimzo", option), ("env - mimzo", option),
+                ("env '-i' mimzo", option), ("'env' \\\n -i mimzo", option), ("mimzo | env\t-u COLOUR zanby", option),
+                ("bash -l -c mimzo", shell), ("bash -lc mimzo", shell), ("sh --login", shell),
+                ("zsh +f -c mimzo", shell), ("sh -c -l mimzo", shell), ("bash -c'mimzo'", shell),
+                ('"sh" -"l"', shell), ("mimzo one\\\n/dev/null", path),
                 ("mimzo one & zanby", job), ("mimzo one&", job), ("mimzo |& zanby", job), ("mimzo &| zanby", job),
                 ("mimzo 2>&1&", job),
                 ("mimzo <(zanby)", "red: the line holds a process substitution, a background job"),
@@ -362,8 +382,9 @@ class ShapeTest(unittest.TestCase):
                 doc = json.loads(made(("red", "LINE", [])))
                 doc["lines"][0]["line"] = line
                 got = faults(json.dumps(doc).encode("ascii"))
-                self.assertIn(fault, got)
                 self.assertEqual([f for f in got if f.startswith("red: ")], [fault])
+                with mock.patch.object(subprocess, "Popen", side_effect=AssertionError("a line was run")):
+                    self.assertEqual(prove(json.dumps(doc).encode("ascii"), "bash"), got)
 
     def test_no_bytes_raise(self):
         for data in (b"", b"\xff", b"[]", b"1", b"{}", b"[" * 100000, b'{"schema": [], "words": {}, "lines": 1}',
