@@ -167,6 +167,26 @@ class RunTest(Claims):
         self.assertEqual((code, out, err), (7, "", ""))
         self.assertEqual(ran(d), ["[rows][--json]"])
 
+    def test_4_guard_runs_its_keepers_file(self):
+        h, keeper = self.blank(), tools.kept(None, ("guard",))["guard"]  # kept.json's tool
+        self.assertEqual(keeper, "session")
+        place(h, "quill", body(claiming("quill", "guard"), code=9))  # its claim beside the keeper's
+        place(h, keeper, body(claiming(keeper, "guard")))
+        code, out, err = self.cli(h, "guard", "--json")
+        self.assertEqual((code, out, err), (7, "", ""))
+        self.assertEqual(ran(h), ["[guard][--json]"])
+
+    def test_4_another_tools_claim_of_guard_never_runs(self):
+        h = self.blank()
+        place(h, "quill", body(claiming("quill", "guard")))
+        code, out, err = self.cli(h, "guard")
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("guard is not a verb", err)
+        code, out, err = self.cli(h, "config", "quill")
+        said = [l for l in out.splitlines() if "claims guard;" in l]
+        self.assertIn("another tool has that word", said[0])
+        self.assertFalse([l for l in ran(h) if l.startswith("[guard]")], ran(h))
+
     def test_5_a_kept_word_on_path_is_a_shadow(self):
         h = self.blank()
         h.file(os.path.join(h.home, ".local", "bin", "agentik-rows"), "#!/bin/sh\nexit 0\n")
