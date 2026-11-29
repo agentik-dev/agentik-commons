@@ -12,6 +12,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -373,7 +374,7 @@ class ShapeTest(unittest.TestCase):
                 ("mimzo 2>&1&", job),
                 ("mimzo <(zanby)", "red: the line holds a process substitution, a background job"),
                 ("while mimzo; do zanby; done", word), ("until mimzo\ndo zanby; done", word), ("wait", word),
-                ("kill one", word), ("mimzo one; sleep 1", word),
+                ("kill one", word), ("mimzo one; sleep 1", word), ("coproc mimzo", word),
                 ("mimzo >/dev/nullx", path), ("mimzo x/dev/null", path), ("mimzo >/dev/null/x", path),
                 ("mimzo >/dev/null'x'", path), ("mimzo >/dev/tty", path), ("mimzo ./one", path),
                 ("mimzo \0", "red: the line holds a character that is not printable ASCII, a newline or a tab"),
@@ -403,6 +404,73 @@ class ProofTest(unittest.TestCase):
     def test_zsh_runs_what_each_line_holds(self):
         need(self, "zsh")
         self.assertEqual(prove(FILE.read_bytes(), "zsh"), [])
+
+    def test_each_shell_gives_its_own_answer(self):
+        # bash splits the value of a variable, and zsh does not
+        answers = {"bash": ["mimzo", "one", "two"], "zsh": ["mimzo", "one two"]}
+        self.assertEqual(set(answers), set(FLAGS))
+        for shell, own in answers.items():
+            with self.subTest(shell=shell):
+                need(self, shell)
+                for answer in answers.values():
+                    found = prove(made(("red", "words='one two'; mimzo $words", [answer])), shell)
+                    self.assertEqual(found, [] if answer == own else [
+                        "red: %s ran %s, which holds lacks" % (shell, own),
+                        "red: %s never ran %s, which holds names" % (shell, answer)])
+
+    def test_what_a_run_is_given(self):
+        # Popen is replaced, so no line is run
+        class Started(Exception):
+            pass
+
+        flags = {"bash": ["--noprofile", "--norc"], "zsh": ["-f"]}
+        self.assertEqual(set(flags), set(FLAGS))
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(os.path.realpath(tmp))
+            build(top, ["mimzo", "zanby"], STAND_IN)
+            links = {name: shutil.which(name) for name in ("sh", "bash", "zsh", "env") if shutil.which(name)}
+            owns = []
+            for shell in flags:
+                for code in (0, 1):
+                    path = top / ("path-%d" % code)
+
+                    def popen(args, **kw):
+                        self.assertEqual(args, [str(path / shell), *flags[shell], "-c", "mimzo one"])
+                        env, work = kw.pop("env"), kw.pop("cwd")
+                        own = os.path.dirname(work)
+                        owns.append(own)
+                        self.assertEqual(os.path.dirname(own), str(top))
+                        self.assertEqual(env, {"PATH": str(path), "HOME": own + "/home", "SEEN": own + "/seen",
+                                               "TMPDIR": own + "/tmp", "TMPPREFIX": own + "/tmp/zsh"})
+                        self.assertEqual(set(os.listdir(own)), {"home", "seen", "tmp", "work", "said"})
+                        for folder in ("home", "seen", "tmp", "work"):
+                            self.assertEqual(os.listdir(os.path.join(own, folder)), [])
+                        self.assertEqual(kw.pop("stderr").name, own + "/said")
+                        held, = kw.pop("pass_fds")
+                        self.assertGreaterEqual(held, 100)
+                        self.assertTrue(stat.S_ISFIFO(os.fstat(held).st_mode))
+                        self.assertEqual(kw, {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                                              "start_new_session": True})
+                        raise Started
+
+                    with self.subTest(shell=shell, code=code):
+                        with mock.patch.object(subprocess, "Popen", popen), self.assertRaises(Started):
+                            run(top, shell, "mimzo one", code, 10)
+                        script = top / ("stand-in-%d" % code)
+                        self.assertEqual({p.name: os.readlink(p) for p in path.iterdir()},
+                                         {"mimzo": str(script), "zanby": str(script), **links})
+                        self.assertEqual(script.read_text(), STAND_IN.replace("@EXIT@", str(code)))
+            self.assertEqual(len(set(owns)), 4)
+            self.assertEqual({p.name for p in top.iterdir()}, {"path-0", "path-1", "stand-in-0", "stand-in-1"})
+
+    def test_a_run_ended_by_a_signal_is_reported(self):
+        # the line's process becomes the stand-in, which ends itself and no other
+        for shell in FLAGS:
+            with self.subTest(shell=shell):
+                need(self, shell)
+                found = prove(made(("red", "exec mimzo one", [])), shell, stand_in="#!/bin/sh\nkill -TERM $$\n")
+                self.assertEqual(found, ["red: %s, stand-ins exiting %d: ended by signal 15" % (shell, code)
+                                         for code in (0, 1)])
 
     def test_a_wrong_answer_is_reported(self):
         # a made-up copy of two of the file's own entries, then the same with one answer changed
@@ -480,6 +548,17 @@ class ProofTest(unittest.TestCase):
             with self.subTest(shell=shell):
                 need(self, shell)
                 self.assertEqual(prove(made(("red", "mimzo '' 'a\nb' 'c d' | zanby", holds)), shell), [])
+
+    def test_commands_with_one_process_id_each_keep_a_record(self):
+        # the number 7 stands for every command's process id
+        same = STAND_IN.replace("$$", "7")
+        self.assertNotEqual(same, STAND_IN)
+        for shell in FLAGS:
+            with self.subTest(shell=shell):
+                need(self, shell)
+                self.assertEqual(prove(made(("red", "mimzo one; zanby two | mimzo three",
+                                             [["mimzo", "one"], ["zanby", "two"], ["mimzo", "three"]])),
+                                       shell, stand_in=same), [])
 
     def test_a_run_past_the_limit_is_a_failure_and_leaves_no_process(self):
         groups, reaped, popen, killpg = [], [], subprocess.Popen, os.killpg
