@@ -23,7 +23,7 @@ plugins/suite/lib/public.json: sibling
 # the narrator plugin whose script `issue new --render` starts, its script and its mode, as data (packet rp8 R1)
 plugins/suite/lib/render.json: sibling
 
-# the suite keeps the word `rows` for one tool's claim, and the table names that tool
+# the suite keeps the words `rows` and `guard`, each for one tool's claim, and the table names the tools
 # (design/15 P2, packet ak9c R2)
 plugins/suite/lib/kept.json: sibling
 
