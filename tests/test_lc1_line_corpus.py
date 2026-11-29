@@ -39,17 +39,21 @@ TAKEN = frozenset("""
     unhash unlimit unset unsetopt until vared wait whence where which while zle zmodload zparseopts
     zsh zstyle""".split())
 # R3, as far as a line's text shows it, quoted or not. `kill` is the one builtin that reaches
-# a process outside the line's own. `command -p` and `env -i` get past the built `PATH`, and a
-# shell's options can have it read startup files. These rules do not catch every spelling: a
-# reader of the file is the rest of the guard.
+# a process outside the line's own. `command -p`, `env -i` and `exec -c` get past the built
+# `PATH`, and a shell's options can have it read startup files. `SEEN` and the descriptor numbers
+# from 10 up are the proof's own. These rules do not catch every spelling: a reader of the file is
+# the rest of the guard.
 BARRED = (
     (r"~", "holds a ~"),
     (r"\.\.", "holds a .."),
     (r"(?<![&<>])&(?![&>])", "holds a lone &, a background job"),
     (r"[<>]\(", "holds a process substitution, a background job"),
     (r"\b(?:while|until|wait|sleep|coproc|kill)\b", "holds while, until, wait, sleep, coproc or kill"),
-    (r"\b(?:command|env)[ \t]+-", "holds command or env with an option"),
+    (r"\b(?:command|env|exec)[ \t]+-", "holds command, env or exec with an option"),
     (r"\b(?:sh|bash|zsh)[ \t]+(?:-c[ \t]+)*(?!-c(?:\s|$))[-+]", "holds sh, bash or zsh with an option other than -c"),
+    (r"SEEN", "holds SEEN, the name of the folder of records"),
+    (r"[0-9]{2}[<>]|[<>]&[ \t]*[0-9]{2}|(?<!\$)\{\w+(?:\[[^]]*\])?\}[<>]",
+     "holds a descriptor of two digits or more, or one a name holds"),
     (r"[^\n\t -\x7e]", "holds a character that is not printable ASCII, a newline or a tab"),
 )
 # What the rules' second reading of a line leaves out: line continuations, quotes and backslashes.
@@ -59,8 +63,8 @@ DEV_NULL = re.compile(r"(?:(?<=[\s<>])|^)/dev/null(?=[\s;&|)]|$)")
 LIMIT = 10
 GRACE = 5  # seconds that killed processes have to end
 SAID = 1 << 16  # the characters of a run's error text that are read
-# The least number of the descriptor that shows a run's processes are there: above any a line
-# names in a redirection, and above those a shell takes for itself.
+# The least number of the descriptor that shows a run's processes are there. No line may name a
+# descriptor of two digits or more (BARRED), and a shell takes its own from 10 up.
 HELD = 100
 FLAGS = {"bash": ["--noprofile", "--norc"], "zsh": ["-f"]}
 LINKS = ("sh", "bash", "zsh", "env")
@@ -322,7 +326,8 @@ class ShapeTest(unittest.TestCase):
                      "mimzo one && zanby 2>&1 >out", "mimzo &>out", "mimzo awaits", "mimzo one.two",
                      "sh -c mimzo", "bash -c 'mimzo -l'; zsh  -c 'zanby' -l", "sh -c\tmimzo", "sh <<< mimzo",
                      "env COLOUR=red mimzo -i", "command mimzo -p", "exec mimzo one", "mimzo \\\n >/dev/null",
-                     "echo 'mimzo' \\; </dev/null"):
+                     "echo 'mimzo' \\; </dev/null", "mimzo 3>out 2>&1 <in", "mimzo >out", "exec 3>&-; mimzo 10 >out10",
+                     "{ mimzo; }>out", "echo ${colour}>out", "mimzo seen", "(exec zanby two)"):
             with self.subTest(line=line):
                 self.assertEqual(faults(made(("red", line, []))), [])
 
@@ -360,13 +365,24 @@ class ShapeTest(unittest.TestCase):
         word = "red: the line holds while, until, wait, sleep, coproc or kill"
         path = "red: the line holds a / outside /dev/null"
         dots = "red: the line holds a .."
-        option = "red: the line holds command or env with an option"
+        option = "red: the line holds command, env or exec with an option"
+        seen = "red: the line holds SEEN, the name of the folder of records"
+        number = "red: the line holds a descriptor of two digits or more, or one a name holds"
         shell = "red: the line holds sh, bash or zsh with an option other than -c"
         for line, fault in (
                 ("mimzo ..", dots), ('cd "."".";', dots), ('cd ".".', dots), ("cd .\\\n.", dots),
                 ("k'i'll one", word), ('mimzo; "kill" one', word), ("k\\ill one", word), ("wa\\\nit", word),
                 ("command -p mimzo", option), ("env -i mimzo", option), ("env - mimzo", option),
                 ("env '-i' mimzo", option), ("'env' \\\n -i mimzo", option), ("mimzo | env\t-u COLOUR zanby", option),
+                ("exec -c mimzo", option), ("exec '-c' mimzo", option), ("exec -a red mimzo", option),
+                ("e'xe'c \\\n-c mimzo", option),
+                ("SEEN=. mimzo one", seen), ("SEEN=.; mimzo one", seen), ("env SEEN=. mimzo one", seen),
+                ("unset S'EE'N; mimzo", seen), ("read -r SE\\\nEN; mimzo", seen),
+                ("sh -c 'exec 100>&-; mimzo one' | exit", number), ("mimzo 10<in", number),
+                ("sh -c 'exec 100>&-; mimzo one' | exec zanby two", number),
+                ("fd=100; (exec {fd}>&-; mimzo one) | exit", number), ("mimzo {fd}<in", number),
+                ("exec 3>&100-; mimzo", number), ("mimzo <& 10", number), ("mimzo {fd[1]}>out", number),
+                ("exec 1\\\n00>&-", number), ("exec 3>&'100'-", number), ("exec {f\\\nd}>&-", number),
                 ("bash -l -c mimzo", shell), ("bash -lc mimzo", shell), ("sh --login", shell),
                 ("zsh +f -c mimzo", shell), ("sh -c -l mimzo", shell), ("bash -c'mimzo'", shell),
                 ('"sh" -"l"', shell), ("mimzo one\\\n/dev/null", path),
