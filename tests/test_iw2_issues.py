@@ -98,7 +98,7 @@ class IssuesHome(Home):
     def view(self, repo, number, value):
         self.put("view-%s-%d.json" % (repo.replace("/", "_"), number), value)
 
-    def calls(self, verb=None):
+    def gh_calls(self, verb=None):
         try:
             with open(os.path.join(self.gh, "calls.jsonl")) as fh:
                 found = [json.loads(line) for line in fh]
@@ -107,7 +107,7 @@ class IssuesHome(Home):
         return [c for c in found if verb is None or " ".join(c["argv"]).startswith(verb)]
 
     def writes(self):
-        return [c for c in self.calls() if " ".join(c["argv"][:2]) in WRITING]
+        return [c for c in self.gh_calls() if " ".join(c["argv"][:2]) in WRITING]
 
     def issues(self, *args, cwd=None, **more):
         p = subprocess.run([str(LAUNCHER), "issues", *args], capture_output=True, text=True,
@@ -163,10 +163,10 @@ class ListTest(IssuesHome):
         code, out, err = self.issues()
         self.assertEqual(code, 0, err)
         self.assertTrue([l for l in err.splitlines() if "200" in l and "session" in l], err)
-        argv = self.calls("issue list -R " + SESSION)[0]["argv"]
+        argv = self.gh_calls("issue list -R " + SESSION)[0]["argv"]
         self.assertIn("200", argv)
         self.assertIn("number,title,author,createdAt,labels,url,body", argv)
-        self.assertEqual(self.calls("issue view"), [])
+        self.assertEqual(self.gh_calls("issue view"), [])
 
     def test_check(self):
         code, out, err = self.issues("--check")
@@ -260,7 +260,7 @@ class WriteTest(IssuesHome):
     def test_a_repo_gh_calls_private(self):
         self.put("visibility.json", {"acme-example/widget-example": "PRIVATE"})
         self.refused("Thanks.\nAs in acme-example/widget-example today.\n", "repo")
-        self.assertTrue(self.calls("repo view acme-example/widget-example"))
+        self.assertTrue(self.gh_calls("repo view acme-example/widget-example"))
 
     def test_a_repo_gh_cannot_answer(self):
         self.refused("Thanks.\nSee https://github.com/acme-example/other-example/pull/2\n", "repo")
@@ -295,12 +295,12 @@ class WriteTest(IssuesHome):
         name = self.text(body)
         code, out, err = self.issues("reply", "session#9", name)
         self.assertEqual(code, 0, err)
-        call = self.calls("issue comment")[0]
+        call = self.gh_calls("issue comment")[0]
         self.assertEqual(call["argv"][:5], ["issue", "comment", "9", "-R", SESSION])
         self.assertEqual(call["stdin"], body)
         code, out, err = self.issues("close", "session#9", name, "--as", "not-planned")
         self.assertEqual(code, 0, err)
-        argv = self.calls("issue close")[0]["argv"]
+        argv = self.gh_calls("issue close")[0]["argv"]
         self.assertIn("not planned", argv)
         self.assertIn(body, argv)
 
@@ -309,9 +309,9 @@ class WriteTest(IssuesHome):
         for _ in range(2):
             code, _, err = self.issues("label", "session#9", "triaged")
             self.assertEqual(code, 0, err)
-        made = self.calls("label create")
+        made = self.gh_calls("label create")
         self.assertEqual([c["argv"][2] for c in made], ["triaged"])
-        edit = self.calls("issue edit")[0]["argv"]
+        edit = self.gh_calls("issue edit")[0]["argv"]
         self.assertEqual(edit[edit.index("--add-label") + 1], "triaged")
         self.assertEqual(edit[edit.index("--remove-label") + 1], "needs-info")
 

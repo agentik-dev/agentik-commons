@@ -816,11 +816,11 @@ class DoorTest(unittest.TestCase):
                 self.assertNotIn("?", argv[:3], func)
         writing = [s for s in starts if "create" in s[3]]
         self.assertEqual([(m, f) for m, f, _, _ in writing], [("send.py", "_file")])
-        for module, func, callee, argv in self.starts():  # the package's other starters
-            if module != "send.py":
+        for module, func, callee, argv in self.starts():  # the package's other starters; issues.py's
+            if module not in ("send.py", "issues.py"):  # reads and writes are pinned by test_iw2_issues
                 self.assertNotIn("gh", argv, (module, func))
-        for path in sorted(PACKAGE.rglob("*.py")):  # gh's name is spelled in send.py alone,
-            if path.name == "send.py":  # and as a word scrub keeps (`scrub.PROGRAMS`), never run
+        for path in sorted(PACKAGE.rglob("*.py")):  # gh's name is spelled in send.py and issues.py
+            if path.name in ("send.py", "issues.py"):  # alone, and as a word scrub keeps, never run
                 continue
             tree = ast.parse(path.read_text())
             kept = set()
