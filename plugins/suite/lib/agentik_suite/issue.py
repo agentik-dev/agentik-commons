@@ -726,9 +726,11 @@ def _strike(cmd, nouns):
     joined = "\x00".join(v for _, _, v in free)
     struck, places = scrub.strike(joined, nouns)
     parts = struck.split("\x00")
+    before = fields
     for (key, _line, value), new in zip(free, parts):
         if new != value:
             fields = form.put(fields, key, new)
+    fields = form.retitle(before, fields)  # no prefix of a struck word stays in the title (R1)
     marks = [p for p in dict.fromkeys(scrub.STRUCK.findall(struck)) if "<struck-%s>" % p not in joined]
     t = cmd.t
     if places:
@@ -759,7 +761,7 @@ def _drop(cmd, nouns):
     for noun in nouns:  # a request holds two of the five (R4)
         if noun not in held:
             raise _usage(cmd, "no_section", "err.issue.drop.request", section=noun, sections=", ".join(held))
-    _save(cmd, d, form.drop(fields, *nouns))
+    _save(cmd, d, form.retitle(fields, form.drop(fields, *nouns)))
     if cmd.opts["json"]:
         _json(cmd, d, dropped=list(dict.fromkeys(nouns)))
         return 0
@@ -808,12 +810,14 @@ def _edit(cmd, nouns):
         except OSError:
             pass
     try:
-        got = form.parse(saved, public["tools"])
+        got = form.parse(saved, public["tools"], cut=True)  # a long title typed is cut (R3)
     except form.NotTheForm as e:
         raise _usage(cmd, "not_the_form", "err.issue.edit.form", False, exit_code=1, line=e.line)
     _held(cmd, (fields, d["meta"].get("fields")), got)
     layer = _Layer(m, [v for _, _, v in form.free(got)])
     got = layer.guard(layer.form(got))
+    if got["title"] == fields["title"]:  # a title the person left is cut again from its field (R1)
+        got = form.retitle(fields, got)
     data = _save(cmd, d, got, list(d["meta"].get("unsure") or []) + layer.unsure)
     if cmd.opts["json"]:
         _json(cmd, d, size=len(data), unsure=len(layer.unsure))
@@ -919,6 +923,19 @@ def _refused(cmd, r):
     raise _usage(cmd, r.mid.rsplit(".", 1)[-1], r.mid, exit_code=r.code, **r.values)
 
 
+def _restamped(cmd, d, data, public):
+    """The draft's bytes with the fingerprint of the words they hold, saved where it moved, so a
+    draft struck under an older version and sent with no save between hashes no struck word
+    (iw4-title-strike R4). Bytes that are not the form are left to send.check to name."""
+    try:
+        fields = form.parse(data, public["tools"])
+    except form.NotTheForm:
+        return data
+    if _stamp(fields)["fingerprint"] == fields["fingerprint"]:
+        return data
+    return _save(cmd, d, fields)
+
+
 def _send(cmd, nouns):
     o, t, env = cmd.opts, cmd.t, cmd.env
     if o["yes"]:
@@ -933,6 +950,7 @@ def _send(cmd, nouns):
     public = _public(cmd)
     logins = [login for login, _ in send.accounts(env)]
     m = _machine(cmd, public, logins)
+    data = _restamped(cmd, d, data, public)
     found = send.check(data, m, public, form, scrub)
     if found:
         if o["json"]:

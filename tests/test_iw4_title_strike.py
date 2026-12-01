@@ -92,7 +92,7 @@ class Home(RequestHome):
         words = set(text.split())
         self.assertNotIn("initec", title)
         for w in title.split()[1:]:
-            self.assertTrue(w in words or w.rstrip(":") in ("request", "mute") or w.startswith("<"),
+            self.assertTrue(w in words or w.rstrip(":") in ("request", "show") or w.startswith("<"),
                             (w, title))
 
 
@@ -136,9 +136,9 @@ class StrikeTest(Home):
         self.assertEqual(fields["title"], form._cut(form._asks(TOOL), fields["wants"]))
 
     def test_r1_a_problems_title_after_its_verb_is_cut_again(self):
-        prefix = "%s mute: " % TOOL
+        prefix = "%s show: " % TOOL
         line = split_wish(prefix)
-        code, out, err = self.problem(line, "--ran", "agentik %s mute" % TOOL, "--exit", "1")
+        code, out, err = self.problem(line, "--ran", "agentik %s show" % TOOL, "--exit", "1")
         self.assertEqual(code, 0, err)
         self.set_title(prefix + old_cut(prefix, line))
         self.assertEqual(self.issue("strike", "initech")[0], 0)
