@@ -43,6 +43,7 @@ LABELS = {"triaged": ("Read and placed by the maintainer", "0e8a16"),
           "deferred": ("Real, but not now", "c5def5"),
           "needs-info": ("Waits on the reporter", "fbca04")}
 HIDDEN = ("triaged", "deferred")
+ASKERS = ("OWNER", "MEMBER", "COLLABORATOR")  # a comment's authorAssociation that can ask (review 1 F2)
 REASONS = {"completed": "completed", "not-planned": "not planned"}
 FOLD = re.compile("[  \u0085\x0b\x0c\r\n\t ]+")
 TICKS = re.compile("`+")
@@ -93,7 +94,7 @@ def do_issues(cmd, nouns):
     target = _target(cmd, nouns[1], public, listed) if word else None
     login = _ready(cmd)
     if word is None:
-        return _list(cmd, listed)
+        return _list(cmd, listed, login)
     if word == "show":
         return _show(cmd, target)
     return _write(cmd, word, target, nouns[2], login, public, listed)
@@ -148,9 +149,11 @@ def _ready(cmd):
 # ---- what a stranger wrote ---------------------------------------------------------------
 
 def flat(value):
-    """A one-line field: `scrub.clean`, then every line or paragraph break and run of spaces as
-    one space (review R2-F6)."""
-    return FOLD.sub(" ", scrub.clean(value if isinstance(value, str) else "")).strip()
+    """A one-line field: every line or paragraph break, VT and FF a space before `scrub.clean`,
+    which deletes VT and FF (review 1 F4), then each run of them and of spaces one space
+    (review R2-F6)."""
+    text = FOLD.sub(" ", value if isinstance(value, str) else "")
+    return FOLD.sub(" ", scrub.clean(text)).strip()
 
 
 def span(text):
@@ -212,7 +215,7 @@ def _json(out):
 
 # ---- the list ----------------------------------------------------------------------------
 
-def _list(cmd, listed):
+def _list(cmd, listed, login):
     o, t, now = cmd.opts, cmd.t, time.time()
     rows, more, unread = [], [], []
     for name, where in listed:
@@ -234,7 +237,7 @@ def _list(cmd, listed):
                              "author": _author(it.get("author")), "title": flat(it.get("title")),
                              "labels": _labels(it.get("labels")), "url": flat(it.get("url"))})
     rows.sort(key=lambda r: (r["created"] is None, r["created"] or 0, r["repo"], r["number"]))
-    shown = rows if o["issues_all"] else [r for r in rows if _waits(cmd, r)]
+    shown = rows if o["issues_all"] else [r for r in rows if _waits(cmd, r, login)]
     if o["json"]:
         t.json({"schema": SCHEMA, "ok": not unread, "issues": [
             {"repo": r["repo"], "number": r["number"], "kind": r["kind"],
@@ -265,9 +268,12 @@ def _list(cmd, listed):
     return 0
 
 
-def _waits(cmd, r):
+def _waits(cmd, r, login):
     """Untriaged: no `triaged` or `deferred`, and a `needs-info` only once its author has
-    commented after the last comment of anyone else (the reply that asked)."""
+    commented after the newest ask, whatever others say after (review 1 F2). An ask is a comment
+    by gh's active login, or by one the repo calls its OWNER, MEMBER or COLLABORATOR; no read of
+    `gh` gives the label's own time. With no ask read, any comment of the author's brings it
+    back, so an issue is shown rather than lost."""
     if any(label in HIDDEN for label in r["labels"]):
         return False
     if "needs-info" not in r["labels"]:
@@ -276,14 +282,17 @@ def _waits(cmd, r):
                                          "--json", "comments"], cmd.env)
     data = _json(out) if code == 0 else None
     comments = data.get("comments") if isinstance(data, dict) else None
-    last = {True: None, False: None}
+    ask = answer = None
     for c in comments if isinstance(comments, list) else []:
-        if isinstance(c, dict):
-            when = _when(c.get("createdAt"))
-            mine = _author(c.get("author")) == r["author"]
-            if when is not None and (last[mine] is None or when > last[mine]):
-                last[mine] = when
-    return last[False] is not None and last[True] is not None and last[True] > last[False]
+        when = _when(c.get("createdAt")) if isinstance(c, dict) else None
+        if when is None:
+            continue
+        who = _author(c.get("author"))
+        if who == r["author"]:
+            answer = when if answer is None else max(answer, when)
+        elif who == login or c.get("viewerDidAuthor") is True or c.get("authorAssociation") in ASKERS:
+            ask = when if ask is None else max(ask, when)
+    return answer is not None and (ask is None or answer > ask)
 
 
 # ---- one issue ---------------------------------------------------------------------------
@@ -338,11 +347,16 @@ def _write(cmd, word, target, arg, login, public, listed):
                      lambda repo: _visible(cmd, repo))
         if found:
             return _refuse(cmd, found)
-    t.line("issues.write.target", repo=where, number=number, login=login)
+    done = {"schema": SCHEMA, "ok": True, "repo": where, "number": number, "login": login,
+            "word": word, "dry_run": bool(o["dry_run"])}
+    if not o["json"]:  # under --json the target is in the one object alone (review 1 F1)
+        t.line("issues.write.target", repo=where, number=number, login=login)
     if word == "label":
         held = _held(cmd, where, number)
-        if arg not in _repo_labels(cmd, where):
-            t.line("issues.label.make", label=arg, repo=where)
+        done.update(label=arg, label_made=arg not in _repo_labels(cmd, where))
+        if done["label_made"]:
+            if not o["json"]:
+                t.line("issues.label.make", label=arg, repo=where)
             if not o["dry_run"]:
                 desc, colour = LABELS[arg]
                 code, _out, _err, state = send._run(["gh", "label", "create", arg, "-R", where,
@@ -351,19 +365,21 @@ def _write(cmd, word, target, arg, login, public, listed):
                     return _failed(cmd, word, state)
     if o["dry_run"]:
         if o["json"]:
-            t.json({"schema": SCHEMA, "ok": True, "repo": where, "number": number, "login": login,
-                    "word": word, "dry_run": True})
+            t.json(done)
         else:
             t.line("issues.write.dry")
         return 0
     if word == "reply":
         code, _out, _err, state = send._run(["gh", "issue", "comment", str(number), "-R", where,
                                              "--body-file", "-"], env, data=data, wall=send.FILE_WALL)
-    elif word == "close":
-        reason = REASONS[o["close_as"] or "completed"]
-        code, _out, _err, state = send._run(["gh", "issue", "close", str(number), "-R", where,
-                                             "--reason", reason, "--comment", data.decode("utf-8")],
-                                            env, wall=send.FILE_WALL)
+    elif word == "close":  # the text as a comment by --body-file, then the close: gh's close
+        # takes its comment only in argv, where a text opening with a dash reads as a flag
+        code, _out, _err, state = send._run(["gh", "issue", "comment", str(number), "-R", where,
+                                             "--body-file", "-"], env, data=data, wall=send.FILE_WALL)
+        if code == 0:
+            code, _out, _err, state = send._run(["gh", "issue", "close", str(number), "-R", where,
+                                                 "--reason", REASONS[o["close_as"] or "completed"]],
+                                                env, wall=send.FILE_WALL)
     else:
         drop = [x for label in held if label in LABELS and label != arg for x in ("--remove-label", label)]
         code, _out, _err, state = send._run(["gh", "issue", "edit", str(number), "-R", where,
@@ -371,8 +387,7 @@ def _write(cmd, word, target, arg, login, public, listed):
     if code != 0:
         return _failed(cmd, word, state)
     if o["json"]:
-        t.json({"schema": SCHEMA, "ok": True, "repo": where, "number": number, "login": login,
-                "word": word, "dry_run": False})
+        t.json(done)
     else:
         t.line("issues.write.done." + word, repo=where, number=number, label=arg)
     return 0
