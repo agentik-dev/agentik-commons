@@ -41,7 +41,7 @@ FALLBACK = (80, 24)
 QUIET = 0.3  # seconds with no input, since a question was drawn, before its answer is read
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")  # each overrides the account gh stores for github.com
 UNPASSED = TOKENS + ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")  # never in the create's env
-MARKER = re.compile(r"^agentik-issue/1 (\S+) (\S+) ([0-9a-f]{12})$")
+MARKER = re.compile(r"^agentik-issue/1 (\S+) (\S+) ([0-9a-f]{12})(?: (request))?$")  # a request's word last (iw1)
 # What a terminal does not draw as itself (hq design/22 section 3 item 4(e)): the one list of the
 # package. Each character of these categories but the plain space is refused anywhere in the bytes.
 UNSEEN = {"Cc": "control", "Cf": "format", "Cs": "surrogate", "Co": "private", "Cn": "unassigned",

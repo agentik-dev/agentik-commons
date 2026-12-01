@@ -16,10 +16,10 @@ at each Tab (completion.py).
 Every verb takes --json, -q/--quiet, --no-color and -h/--help; setup, update and install-cli, the
 verbs that write, also take --dry-run and -y/--yes; config takes --changed and --user-files; doctor takes
 --all; status takes paths to cover, --check, and the test hooks --ps FILE and --now ISO;
-install-cli takes --prefix DIR; issue takes --check, --web and --not-a-duplicate, and --ran, --exit,
---output, --expected, --as and --draft, each with a value; init takes --kind KIND; inbox takes paths,
+install-cli takes --prefix DIR; issue takes --check, --web, --not-a-duplicate and --request, and --ran,
+--exit, --output, --expected, --wants, --why, --as and --draft, each with a value; init takes --kind KIND; inbox takes paths,
 numbers and --check, and `inbox answer` takes --pick LABEL or --say TEXT, each with a value under
-inbox alone (setup's and config's --pick stay switches), and --dry-run and -y/--yes. Those twelve
+inbox alone (setup's and config's --pick stay switches), and --dry-run and -y/--yes. Those fourteen
 are the only flags with a value. stdout carries the answer alone; stderr the hints and errors. Exit 0 done, 1 a check said
 no or a step failed, 2 usage or a failed precondition, 3 not installed (a plugin's name with no
 command here). Nothing here loops; setup asks once on a terminal before its first command. config
@@ -61,7 +61,8 @@ DOCTOR_FLAGS = (("--all", None, "all"),)
 # both keys, ALL_FLAGS keeps doctor's, and a verb's flags are checked by the flag's spelling
 REMOVE_FLAGS = (("--all", None, "remove_all"),)
 ISSUE_FLAGS = (("--check", None, "check"), ("--web", None, "web"),
-               ("--not-a-duplicate", None, "not_a_duplicate"), ("--render", None, "render"))
+               ("--not-a-duplicate", None, "not_a_duplicate"), ("--render", None, "render"),
+               ("--request", None, "request"))  # a request, with --wants and --why (row iw1-request R1)
 # `issues`' own (row iw2-issues R1): its --all a key of its own, so doctor's keeps its gloss; --repo,
 # repeatable, and --as, close's reason, each a value read so only where the line's verb is `issues`
 ISSUES_FLAGS = (("--check", None, "check"), ("--all", None, "issues_all"), ("--dry-run", None, "dry_run"))
@@ -86,6 +87,7 @@ VALUE_FLAGS = {"--ps": ("ps", "status"), "--now": ("now", "status"),  # test hoo
                "--prefix": ("prefix", "install-cli"),
                "--ran": ("ran", "issue"), "--exit": ("exit", "issue"), "--output": ("output", "issue"),
                "--expected": ("expected", "issue"), "--as": ("as_login", "issue"),
+               "--wants": ("wants", "issue"), "--why": ("why", "issue"),
                "--draft": ("draft", "issue"),
                "--kind": ("kind", "init")}
 HOOKS = ("--ps", "--now")  # the test hooks of VALUE_FLAGS: never offered at a Tab (row ak12-polish R4)

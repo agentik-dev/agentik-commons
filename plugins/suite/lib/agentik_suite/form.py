@@ -2,6 +2,11 @@
 rp4-form): one dict of fields, written as bytes and read back to the same bytes; the subject and
 the fingerprint of the marker line; the ceiling; and the nothing-new check of a rendered text.
 
+A request (packet iw1-request; hq design/40 section 2 item 2) is the form's second kind: its title
+`<tool> request: <Wants>`, the lines Wants, Why and Versions, and the marker line with the word
+`request` after the fingerprint. Its fields carry `kind`; a problem's carry no such key, so a
+problem's fields and bytes are as they were.
+
 The labels below are the form's grammar, constants of this module and not catalogue messages, so
 a reworded catalogue cannot change what the reader reads. A free value is known only by the
 reader: outside the fence each stands in a code span of its own, so no mention, reference or
@@ -35,7 +40,15 @@ KEYS = ("tool", "title", "ran", "exit", "happened", "expected", "versions", "sys
         "rows", "plugins", "others", "lines", "version", "fingerprint")
 SECTIONS = {"checks": ("rows", "counts"), "plugins": ("plugins", "others"), "system": ("system",),
             "output": ("ran", "exit", "lines"), "words": ("expected",)}
-SINGLE = ("title", "ran", "happened", "expected")
+SINGLE = ("title", "ran", "happened", "expected", "wants", "why")
+# A request (packet iw1-request R2): its keys, its sections, its labels and its title's word
+KIND = "request"
+ASKS = "request: "
+WANTS = "**Wants:** "
+WHY = "**Why:** "
+REQUEST_KEYS = ("kind", "tool", "title", "wants", "why", "versions", "system", "version", "fingerprint")
+REQUEST_SECTIONS = {"system": ("system",), "words": ("why",)}
+PROSE = {None: ("happened", "expected"), KIND: ("wants", "why")}  # what reword renders, by kind
 
 _VER = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?"
 _VERU = r"(?:%s|unreadable)" % _VER
@@ -79,6 +92,8 @@ def _is_int(value, low, high=None):
 
 def _check(f):
     """A ValueError naming the first key whose value the form cannot hold; never the value."""
+    if isinstance(f, dict) and f.get("kind") == KIND:
+        return _check_request(f)
     if not isinstance(f, dict) or set(f) != set(KEYS):
         raise ValueError("the fields are not the form's keys")
 
@@ -147,6 +162,39 @@ def _check(f):
         bad("fingerprint")
 
 
+def _check_request(f):
+    """_check's half for a request: its keys, its title in TITLE_BYTES after `<tool> request: `."""
+    if set(f) != set(REQUEST_KEYS):
+        raise ValueError("the fields are not the form's keys")
+
+    def bad(key):
+        raise ValueError("field %s" % key)
+
+    for key in ("title", "wants", "why"):
+        if f[key] is None and key == "why":
+            continue
+        if not isinstance(f[key], str):
+            bad(key)
+        if BREAKS.search(f[key]):
+            raise ValueError("field %s holds a line break" % key)
+    if not isinstance(f["tool"], str) or not NAME.fullmatch(f["tool"]):
+        bad("tool")
+    if not f["title"] or f["title"] != f["title"].strip():
+        bad("title")
+    if len(("%s %s%s" % (f["tool"], ASKS, f["title"])).encode("utf-8", "surrogatepass")) > TITLE_BYTES:
+        bad("title")
+    if not isinstance(f["versions"], list) or not f["versions"] or \
+            not all(isinstance(v, str) and VERSION_ITEM.fullmatch(v) for v in f["versions"]):
+        bad("versions")
+    if f["system"] is not None and (not isinstance(f["system"], list) or not f["system"] or not all(
+            isinstance(v, str) and SYSTEM_ITEM.fullmatch(v) for v in f["system"])):
+        bad("system")
+    if not isinstance(f["version"], str) or not VERSION.fullmatch(f["version"]):
+        bad("version")
+    if not isinstance(f["fingerprint"], str) or not FINGERPRINT.fullmatch(f["fingerprint"]):
+        bad("fingerprint")
+
+
 def _span(value, cell=False):
     """A free value as a code span of its own, or the empty word outside one."""
     if value == "":
@@ -192,6 +240,16 @@ def _render(f):
         if key is not None:
             frees.append((key, len(out), value))
 
+    if f.get("kind") == KIND:
+        add("%s %s%s" % (f["tool"], ASKS, f["title"]), "title", f["title"])
+        add("")
+        add(WANTS + _span(f["wants"]), "wants", f["wants"])
+        if f["why"] is not None:
+            add(WHY + _span(f["why"]), "why", f["why"])
+        add(VERSIONS + ", ".join(f["versions"] + (f["system"] or [])))
+        add("")
+        add(" ".join((SCHEMA, f["tool"], f["version"], f["fingerprint"], KIND)))
+        return out, frees
     add("%s %s" % (f["tool"], f["title"]), "title", f["title"])
     add("")
     if f["ran"] is not None:
@@ -241,9 +299,13 @@ def free(fields):
 
 
 def put(fields, key, value):
-    """A copy of the fields with the one free value `key` replaced."""
+    """A copy of the fields with the one free value `key` replaced; a title is cut again to its
+    bound with its kind's prefix, so a strike that grows it never breaks the form (iw1-request
+    review 1 F1)."""
     f = _copy(fields)
-    if key in SINGLE:
+    if key == "title":
+        f[key] = _cut(_asks(f["tool"]) if f.get("kind") == KIND else f["tool"], value)
+    elif key in SINGLE:
         f[key] = value
     elif key == "lines":
         f["lines"] = value.split("\n")
@@ -255,13 +317,24 @@ def put(fields, key, value):
     return f
 
 
-def drop(fields, *sections):
-    """A copy with each named section (checks, plugins, system, output, words) dropped."""
-    f = _copy(fields)
-    for section in sections:
-        if section not in SECTIONS:
+def sections(fields):
+    """The sections the fields' kind holds: a problem's five, a request's two."""
+    return REQUEST_SECTIONS if fields.get("kind") == KIND else SECTIONS
+
+
+def prose(fields):
+    """The two lines a render rewords: Happened and Expected, or a request's Wants and Why."""
+    return PROSE[KIND if fields.get("kind") == KIND else None]
+
+
+def drop(fields, *sections_):
+    """A copy with each named section (checks, plugins, system, output, words) dropped; a request
+    holds only system and words."""
+    f, table = _copy(fields), sections(fields)
+    for section in sections_:
+        if section not in table:
             raise ValueError("no section %s" % section)
-        for key in SECTIONS[section]:
+        for key in table[section]:
             f[key] = None
     return f
 
@@ -314,6 +387,8 @@ def _read(lines, tools):
         r.stop("the title line is not the form's")
     r.i += 1
     r.blank()
+    if (r.peek() or "").startswith(WANTS):
+        return _read_request(r, f)
     if (r.peek() or "").startswith(RAN):
         f["ran"], end, line = r.labelled(RAN)
         code = re.fullmatch(re.escape(EXIT) + r"([0-9]{1,3}|%s)" % UNKNOWN, line[end:])
@@ -332,6 +407,22 @@ def _read(lines, tools):
         if line[end:]:
             r.stop("a value outside its code span")
         r.i += 1
+    f["versions"], f["system"] = _read_versions(r, tools)
+    r.blank()
+    if (r.peek() or "").startswith(FOLD):
+        _read_fold(r, f)
+    line = r.take()
+    m = re.fullmatch(r"%s (%s) (%s) ([0-9a-f]{12})" % (re.escape(SCHEMA), _NAME, _VERU), line)
+    if not m or m.group(1) != f["tool"]:
+        r.stop("the marker line is not the form's", r.i - 1)
+    f["version"], f["fingerprint"] = m.group(2), m.group(3)
+    if r.i < len(lines):
+        r.stop("text after the marker line")
+    return f
+
+
+def _read_versions(r, tools):
+    """(versions, system or None) of the Versions line."""
     line = r.take()
     if not line.startswith(VERSIONS):
         r.stop("the label is not the form's", r.i - 1)
@@ -348,16 +439,34 @@ def _read(lines, tools):
             system.append(item)
         else:
             r.stop("a version or system item is not the form's", r.i - 1)
-    f["versions"], f["system"] = versions, system or None
+    return versions, system or None
+
+
+def _read_request(r, problem):
+    """A request's lines after its title (R2): Wants, Why when given, Versions, the marker line
+    with the word `request`. The title's word `request: ` after the tool is its kind's own."""
+    f = dict.fromkeys(REQUEST_KEYS)
+    f["kind"], f["tool"] = KIND, problem["tool"]
+    if not problem["title"].startswith(ASKS):
+        r.stop("the title line is not the form's", 0)
+    f["title"] = problem["title"][len(ASKS):]
+    f["wants"], end, line = r.labelled(WANTS)
+    if line[end:]:
+        r.stop("a value outside its code span")
+    r.i += 1
+    if (r.peek() or "").startswith(WHY):
+        f["why"], end, line = r.labelled(WHY)
+        if line[end:]:
+            r.stop("a value outside its code span")
+        r.i += 1
+    f["versions"], f["system"] = _read_versions(r, r.tools)
     r.blank()
-    if (r.peek() or "").startswith(FOLD):
-        _read_fold(r, f)
     line = r.take()
-    m = re.fullmatch(r"%s (%s) (%s) ([0-9a-f]{12})" % (re.escape(SCHEMA), _NAME, _VERU), line)
+    m = re.fullmatch(r"%s (%s) (%s) ([0-9a-f]{12}) %s" % (re.escape(SCHEMA), _NAME, _VERU, KIND), line)
     if not m or m.group(1) != f["tool"]:
         r.stop("the marker line is not the form's", r.i - 1)
     f["version"], f["fingerprint"] = m.group(2), m.group(3)
-    if r.i < len(lines):
+    if r.i < len(r.lines):
         r.stop("text after the marker line")
     return f
 
@@ -445,12 +554,15 @@ def parse(data, tools):
     return fields
 
 
-def subject(tool, ran, exit, rows, launchers):
+def subject(tool, ran, exit, rows, launchers, happened=None):
     """What the fingerprint hashes, holding no free word. A command opened by `agentik <tool>` or
     by the tool's own launcher (`launchers`, a map of tool to its launcher's name) gives
     `ran:<tool>:<verb>:<exit>`; any other command `ran:other:<exit>`; no command, the tool's first
     failing row, else its first row, `check:<tool>:<name>:<eight words of its detail>`, a word a
-    maximal run of letters and digits, lowercased, and one that holds a digit dropped whole."""
+    maximal run of letters and digits, lowercased, and one that holds a digit dropped whole. No
+    command and no failing row of the tool: with `happened` given, `happened:<tool>:<its words>`
+    (packet iw1-request R3, R2-F1; review 1 F4), so two such problems of one tool are two issues;
+    else as before, the tool's first row or `check:<tool>::`."""
     code = "" if exit is None else str(exit)
     words = (ran or "").split()
     if words:
@@ -465,12 +577,39 @@ def subject(tool, ran, exit, rows, launchers):
         verb = rest[0] if rest and re.fullmatch("[a-z]{1,20}", rest[0]) else ""
         return "ran:%s:%s:%s" % (tool, verb, code)
     mine = [row for row in rows or [] if row[0] == tool]
-    mine = [row for row in mine if row[1] == "fail"] or mine
+    failing = [row for row in mine if row[1] == "fail"]
+    if not failing and happened is not None:
+        return "happened:%s:%s" % (tool, _words_of(happened))
+    mine = failing or mine
     if not mine:
         return "check:%s::" % tool
     name = re.sub(r"\d", "", mine[0][2])
     detail = [w.lower() for w in re.findall(r"[^\W_]+", mine[0][3]) if not re.search(r"\d", w)][:8]
     return "check:%s:%s:%s" % (tool, name, " ".join(detail))
+
+
+def _words_of(text):
+    """The first line's words, each a maximal run of letters and digits, lowered, one space apart."""
+    return " ".join(re.findall(r"[^\W_]+", (text or "").split("\n", 1)[0].lower()))
+
+
+def wish(tool, text):
+    """A request's subject (R3): `want:<tool>:` and the words of the first line of Wants, lowered."""
+    return "want:%s:%s" % (tool, _words_of(text))
+
+
+def stamp(fields, launchers):
+    """A copy whose fingerprint is computed from the fields as they stand, the words that will be
+    sent and no other (iw1-request review 1 F2, F3): a request's `wish` of its Wants; a problem's
+    `subject`, its Happened, else its Expected where Happened is empty, standing for the words."""
+    f = _copy(fields)
+    if f.get("kind") == KIND:
+        said = wish(f["tool"], f["wants"])
+    else:
+        said = subject(f["tool"], f["ran"], f["exit"], f["rows"], launchers,
+                       happened=f["happened"] or f["expected"] or "")
+    f["fingerprint"] = fingerprint(f["tool"], said)
+    return f
 
 
 def fingerprint(tool, subject):
@@ -488,6 +627,11 @@ def title(verb, line):
     if not verb or re.match(re.escape(verb) + r"(?![\w-])", line):
         return line or (verb or "")
     return "%s: %s" % (verb, line) if line else verb
+
+
+def _asks(tool):
+    """A request's title before its words, `<tool> request:`, as `_cut` takes it."""
+    return " ".join((tool, ASKS.strip()))
 
 
 def _cut(tool, text):
@@ -517,8 +661,29 @@ def draft(facts, tool, title, happened, fingerprint):
     named = facts.get("plugins")
     system = facts.get("system")
     ran = out.get("ran")
+    versions, version = _versions(facts.get("versions") or [], tool)
+    f = {"tool": tool, "title": _cut(tool, title), "ran": None if ran is None else _one_line(ran),
+         "exit": out.get("exit") if ran is not None else None, "happened": _one_line(happened or ""),
+         "expected": None if words.get("expected") is None else _one_line(words["expected"]),
+         "versions": versions, "system": None, "counts": None, "rows": None, "plugins": None,
+         "others": None, "lines": [_one_line(x) for x in out.get("lines") or []] or None,
+         "version": version, "fingerprint": fingerprint}
+    f["system"] = _system(system)
+    if checks.get("read"):
+        f["rows"] = [[r["tool"], r["status"], _one_line(r["name"]), _one_line(r["detail"])]
+                     for r in checks.get("rows") or []]
+        f["counts"] = [checks["failed"], checks["warned"], checks["passed"]]
+    if named is not None:
+        f["plugins"] = ["%s %s" % (p["name"], p["version"] or "unreadable")
+                        for p in named.get("named") or []]
+        f["others"] = named.get("others") or 0
+    return f
+
+
+def _versions(rows, tool):
+    """(the Versions line's items, the tool's version) of gather's version rows."""
     versions, version = [], "unreadable"
-    for v in facts.get("versions") or []:
+    for v in rows:
         if v.get("source") == ANOTHER:  # row fk6 R2: the closed words, and the footer unreadable
             versions.append("%s %s" % (v["name"], ANOTHER))
             continue
@@ -533,26 +698,27 @@ def draft(facts, tool, title, happened, fingerprint):
         versions.append(item)
         if v["name"] == tool:
             version = shown
-    versions = versions or ["%s %s" % (tool, version)]
-    f = {"tool": tool, "title": _cut(tool, title), "ran": None if ran is None else _one_line(ran),
-         "exit": out.get("exit") if ran is not None else None, "happened": _one_line(happened or ""),
-         "expected": None if words.get("expected") is None else _one_line(words["expected"]),
-         "versions": versions, "system": None, "counts": None, "rows": None, "plugins": None,
-         "others": None, "lines": [_one_line(x) for x in out.get("lines") or []] or None,
-         "version": version, "fingerprint": fingerprint}
-    if system:
-        f["system"] = ["Claude Code %s" % system["claude"],
-                       "%s %s %s" % (system["os"], system["release"] or "unreadable", system["arch"]),
-                       "Python %s" % system["python"], system["where"]]
-    if checks.get("read"):
-        f["rows"] = [[r["tool"], r["status"], _one_line(r["name"]), _one_line(r["detail"])]
-                     for r in checks.get("rows") or []]
-        f["counts"] = [checks["failed"], checks["warned"], checks["passed"]]
-    if named is not None:
-        f["plugins"] = ["%s %s" % (p["name"], p["version"] or "unreadable")
-                        for p in named.get("named") or []]
-        f["others"] = named.get("others") or 0
-    return f
+    return versions or ["%s %s" % (tool, version)], version
+
+
+def _system(system):
+    if not system:
+        return None
+    return ["Claude Code %s" % system["claude"],
+            "%s %s %s" % (system["os"], system["release"] or "unreadable", system["arch"]),
+            "Python %s" % system["python"], system["where"]]
+
+
+def request(tool, wants, why, versions, system, suite="suite"):
+    """A request's fields (R2) from values already scrubbed and bounded, their line breaks folded:
+    the title Wants's first line cut so `<tool> request: <title>` holds TITLE_BYTES; Versions the
+    suite's and the tool's rows of gather's, then the system; the fingerprint of `wish`."""
+    wants = _one_line(wants or "")
+    rows = [v for v in versions or [] if v.get("name") in (suite, tool)]
+    items, version = _versions(rows, tool)
+    return {"kind": KIND, "tool": tool, "title": _cut(_asks(tool), wants), "wants": wants,
+            "why": None if why is None else _one_line(why), "versions": items, "system": _system(system),
+            "version": version, "fingerprint": fingerprint(tool, wish(tool, wants))}
 
 
 def fit(fields, ceiling=CEILING):
@@ -564,6 +730,8 @@ def fit(fields, ceiling=CEILING):
     def over():
         return len(build(f)) > ceiling
 
+    if f.get("kind") == KIND:  # a request holds nothing that goes first
+        return f, [("over", len(build(f)))] if over() else []
     if over() and f["plugins"] is not None:
         went.append(("plugins", len(f["plugins"])))
         f["plugins"] = f["others"] = None
@@ -602,8 +770,8 @@ def _marked(word):
             or any(c.isupper() for c in word[1:]) or "-" in word[1:-1])
 
 
-def _said(render):
-    return "%s\n%s" % (render.get("happened") or "", render.get("expected") or "")
+def _said(render, keys=PROSE[None]):
+    return "%s\n%s" % (render.get(keys[0]) or "", render.get(keys[1]) or "")
 
 
 def nothing_new(render, fields):
@@ -611,9 +779,10 @@ def nothing_new(render, fields):
     draft's form does not hold (a capitalised word alone is compared in any case), a
     `placeholder` of the draft's two values that the render lacks, and `happened` when the
     draft's text does not stand whole in the render's."""
+    keys = prose(fields)
     known = _words(build(fields).decode("utf-8"))
     exact, lower = set(known), {w.lower() for w in known}
-    said, misses = _said(render), []
+    said, misses = _said(render, keys), []
     for word in _words(said):
         if _marked(word):
             miss = word not in exact
@@ -621,11 +790,11 @@ def nothing_new(render, fields):
             miss = word[0].isupper() and word.lower() not in lower
         if miss and ("word", word) not in misses:
             misses.append(("word", word))
-    for p in PLACEHOLDER.findall(_said(fields)):
+    for p in PLACEHOLDER.findall(_said(fields, keys)):
         if p not in said and ("placeholder", p) not in misses:
             misses.append(("placeholder", p))
-    if fields["happened"] not in (render.get("happened") or ""):
-        misses.append(("happened", fields["happened"]))
+    if fields[keys[0]] not in (render.get(keys[0]) or ""):
+        misses.append((keys[0], fields[keys[0]]))
     return misses
 
 
@@ -633,7 +802,7 @@ def added(render, fields):
     """Every other word of the render that the draft does not hold, once, in the render's order."""
     lower = {w.lower() for w in _words(build(fields).decode("utf-8"))}
     out = []
-    for word in _words(_said(render)):
+    for word in _words(_said(render, prose(fields))):
         if not _marked(word) and not word[0].isupper() and word.lower() not in lower and word not in out:
             out.append(word)
     return out
