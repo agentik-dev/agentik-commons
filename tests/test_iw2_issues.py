@@ -158,6 +158,51 @@ class ListTest(IssuesHome):
         self.assertIn(("session", 7), rows)
         self.assertNotIn(("session", 6), rows)
 
+    def test_needs_info_returns_whatever_others_say_after(self):
+        """Review 1 F2: the author's answer brings it back, a bystander's comment after it or not;
+        an ask by another maintainer counts as the ask; a bystander alone brings nothing back."""
+        self.listing(SESSION, [
+            item(10, "answered, then a bystander", "2026-11-04T10:00:00Z", labels=["needs-info"],
+                 author="pat-example"),
+            item(11, "another maintainer asked", "2026-11-04T10:00:00Z", labels=["needs-info"],
+                 author="pat-example"),
+            item(12, "a bystander alone", "2026-11-04T10:00:00Z", labels=["needs-info"],
+                 author="pat-example")])
+        self.view(SESSION, 10, {"comments": [
+            {"author": {"login": LOGIN}, "createdAt": "2026-11-05T10:00:00Z", "body": "which version?"},
+            {"author": {"login": "pat-example"}, "createdAt": "2026-11-06T10:00:00Z", "body": "2.0.0"},
+            {"author": {"login": "bystander-example"}, "authorAssociation": "NONE",
+             "createdAt": "2026-11-07T10:00:00Z", "body": "same here"}]})
+        self.view(SESSION, 11, {"comments": [
+            {"author": {"login": "pat-example"}, "createdAt": "2026-11-04T11:00:00Z", "body": "more"},
+            {"author": {"login": "other-maintainer-example"}, "authorAssociation": "MEMBER",
+             "createdAt": "2026-11-05T10:00:00Z", "body": "which version?"},
+            {"author": {"login": "pat-example"}, "createdAt": "2026-11-06T10:00:00Z", "body": "2.0.0"},
+            {"author": {"login": "bystander-example"}, "authorAssociation": "CONTRIBUTOR",
+             "createdAt": "2026-11-07T10:00:00Z", "body": "same here"}]})
+        self.view(SESSION, 12, {"comments": [
+            {"author": {"login": LOGIN}, "createdAt": "2026-11-05T10:00:00Z", "body": "which version?"},
+            {"author": {"login": "bystander-example"}, "authorAssociation": "NONE",
+             "createdAt": "2026-11-07T10:00:00Z", "body": "same here"}]})
+        code, out, err = self.issues()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(re.findall(r"\bsession#\d+", out), ["session#10", "session#11"])
+        code, out, err = self.issues("--check")
+        self.assertEqual(code, 1, err)
+        self.assertEqual(re.findall(r"\bsession#\d+", out), ["session#10", "session#11"])
+
+    def test_vt_and_ff_become_a_space(self):
+        """Review 1 F4: R2 folds VT and FF to a space in a title and an author, never deletes."""
+        self.listing(SESSION, [item(9, "line3\x0bv\x0cf", "2026-11-01T10:00:00Z",
+                                    author="pat\x0bex\x0cample")])
+        code, out, err = self.issues()
+        self.assertEqual(code, 0, err)
+        self.assertIn("`line3 v f`", out)
+        self.assertIn("@pat ex ample", out)
+        code, out, err = self.issues("--json")
+        row = json.loads(out)["issues"][0]
+        self.assertEqual((row["title"], row["author"]), ("line3 v f", "pat ex ample"))
+
     def test_the_list_call_and_the_limit(self):
         self.listing(SESSION, [item(n, "t%d" % n, "2026-11-01T10:00:00Z") for n in range(1, 201)])
         code, out, err = self.issues()
@@ -291,18 +336,49 @@ class WriteTest(IssuesHome):
         self.assertEqual(self.writes(), [])
 
     def test_reply_and_close_send_the_bytes(self):
-        body = "Thanks, fixed in suite 0.7.60.\n"
-        name = self.text(body)
-        code, out, err = self.issues("reply", "session#9", name)
-        self.assertEqual(code, 0, err)
-        call = self.gh_calls("issue comment")[0]
-        self.assertEqual(call["argv"][:5], ["issue", "comment", "9", "-R", SESSION])
-        self.assertEqual(call["stdin"], body)
-        code, out, err = self.issues("close", "session#9", name, "--as", "not-planned")
-        self.assertEqual(code, 0, err)
-        argv = self.gh_calls("issue close")[0]["argv"]
-        self.assertIn("not planned", argv)
-        self.assertIn(body, argv)
+        """A reply's and a close's text go to gh by --body-file, on stdin, never in argv, so a
+        text opening with a dash is never read as a flag."""
+        for body in ("Thanks, fixed in suite 0.7.60.\n", "--help was wrong; fixed in suite 0.7.60.\n",
+                     "-R the flag is fine now.\n"):
+            os.remove(os.path.join(self.gh, "calls.jsonl")) if self.gh_calls() else None
+            name = self.text(body)
+            code, out, err = self.issues("reply", "session#9", name)
+            self.assertEqual(code, 0, err)
+            call = self.gh_calls("issue comment")[0]
+            self.assertEqual(call["argv"], ["issue", "comment", "9", "-R", SESSION, "--body-file", "-"])
+            self.assertEqual(call["stdin"], body)
+            os.remove(os.path.join(self.gh, "calls.jsonl"))
+            code, out, err = self.issues("close", "session#9", name, "--as", "not-planned")
+            self.assertEqual(code, 0, err)
+            writes = self.writes()
+            self.assertEqual([c["argv"][:2] for c in writes], [["issue", "comment"], ["issue", "close"]])
+            self.assertEqual(writes[0]["argv"], ["issue", "comment", "9", "-R", SESSION, "--body-file", "-"])
+            self.assertEqual(writes[0]["stdin"], body)
+            self.assertEqual(writes[1]["argv"], ["issue", "close", "9", "-R", SESSION, "--reason", "not planned"])
+            for call in writes:
+                self.assertFalse([a for a in call["argv"] if body.strip()[:8] in a], call)
+
+    def test_json_is_one_object(self):
+        """Review 1 F1: under --json each writer prints one agentik.issues/1 object on stdout and
+        nothing else; the target and a label made first are in it."""
+        name = self.text("Thanks, fixed in suite 0.7.60.\n")
+        runs = [("reply", "session#9", name, "--dry-run"), ("close", "session#9", name, "--dry-run"),
+                ("label", "session#9", "deferred", "--dry-run"), ("reply", "session#9", name),
+                ("close", "session#9", name), ("label", "session#9", "deferred"),
+                ("label", "session#9", "deferred")]
+        for n, args in enumerate(runs):
+            code, out, err = self.issues(*args, "--json")
+            self.assertEqual(code, 0, (args, out, err))
+            obj = json.loads(out)
+            self.assertEqual((obj["schema"], obj["ok"]), ("agentik.issues/1", True), args)
+            self.assertEqual((obj["repo"], obj["number"], obj["login"], obj["word"]),
+                             (SESSION, 9, LOGIN, args[0]), args)
+            self.assertEqual(obj["dry_run"], "--dry-run" in args, args)
+            self.assertEqual(err, "", args)
+            if args[0] == "label":
+                self.assertEqual(obj["label"], "deferred", args)
+                self.assertEqual(obj["label_made"], n in (2, 5), args)
+        self.assertEqual(len(self.gh_calls("label create")), 1)
 
     def test_labels_made_once(self):
         self.view(SESSION, 9, {"labels": [{"name": "needs-info"}]})
@@ -320,6 +396,63 @@ class WriteTest(IssuesHome):
         self.assertEqual(self.issues("label", "session#9", "wontfix")[0], 2)
         self.assertEqual(self.issues("label", "acme-example/widget-example#9", "triaged")[0], 2)
         self.assertEqual(self.writes(), [])
+
+
+SEND_USE = {"_run", "accounts", "unseen", "CEILING", "FILE_WALL", "MARKER"}
+REACH = {"gather", "plan", "scrub", "send"}  # the package's modules issues.py may import
+
+
+def _imports(tree):
+    """The package's modules a module's tree imports, by name, and the names it takes from each."""
+    found = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and (n.level or (n.module or "").startswith("agentik_suite")):
+            mod = (n.module or "").split(".")[-1] if n.module and n.module != "agentik_suite" else ""
+            if mod:
+                found.append((mod, [a.name for a in n.names]))
+            else:
+                found += [(a.name, None) for a in n.names]
+        elif isinstance(n, ast.Import):
+            found += [(a.name.split(".")[-1], None) for a in n.names if a.name.startswith("agentik_suite")]
+    return found
+
+
+def door_breaches(text):
+    """Each way issues.py's source could reach a door to a new issue other than through send's
+    runner: an attribute of send outside SEND_USE, `send` used other than as `send.X`, a name
+    taken from send, or a module of the package outside REACH, or one of those reaching send or
+    the reporter in turn."""
+    tree, bad = ast.parse(text), []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "send" \
+                and n.attr not in SEND_USE:
+            bad.append("send." + n.attr)
+    parents = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and n.id == "send":
+            up = parents.get(id(n))
+            if not (isinstance(up, ast.Attribute) and up.value is n):
+                bad.append("send handed on at line %d" % n.lineno)
+    for mod, names in _imports(tree):
+        if mod not in REACH or (mod == "send" and names is not None):
+            bad.append("imports " + mod)
+    for n in ast.walk(tree):  # the package's modules bound by their own names alone
+        if isinstance(n, ast.Import) and any(a.name.startswith("agentik_suite") for a in n.names):
+            bad.append("imports the package whole at line %d" % n.lineno)
+        if isinstance(n, (ast.Import, ast.ImportFrom)) and any(a.asname for a in n.names
+                                                               if a.name.split(".")[-1] in REACH):
+            bad.append("renames a module at line %d" % n.lineno)
+    seen, todo = set(), [m for m, _ in _imports(tree) if m in REACH and m != "send"]
+    while todo:
+        mod = todo.pop()
+        if mod in seen or not (PACKAGE / (mod + ".py")).exists():
+            continue
+        seen.add(mod)
+        for sub, _ in _imports(ast.parse((PACKAGE / (mod + ".py")).read_text())):
+            if sub in ("send", "issue", "cli"):
+                bad.append("%s reaches %s" % (mod, sub))
+            todo.append(sub)
+    return bad
 
 
 class DoorTest(unittest.TestCase):
@@ -343,6 +476,20 @@ class DoorTest(unittest.TestCase):
                 self.assertIn(module, ("send.py", "issues.py"), func)
             if "create" in argv and "gh" in argv and "issue" in argv:
                 self.assertEqual((module, func), ("send.py", "_file"))
+
+    def test_no_other_door_through_send(self):
+        """Review 1 F3: issues.py reaches send only by its runner, its account read, its unseen
+        check and three constants, imports nothing of the package that reaches send or the
+        reporter, and never hands `send` on whole; each planted breach is caught."""
+        text = (PACKAGE / "issues.py").read_text()
+        self.assertEqual(door_breaches(text), [])
+        tail = "\n\ndef planted(env):\n    %s\n"
+        for plant in ('return send._file(b"x", "x/y", env)', 'return getattr(send, "_fi" + "le")',
+                      'from .send import _file', 'from . import issue',
+                      'from .send import _run as _file', 'import agentik_suite.send as s',
+                      'from .issue import do_issue', 'return [send][0]._file',
+                      'from . import send as s', 'from . import tools'):
+            self.assertTrue(door_breaches(text + tail % plant), plant)
 
     def test_no_create_spelled(self):
         text = (PACKAGE / "issues.py").read_text()
