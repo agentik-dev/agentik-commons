@@ -3,7 +3,8 @@ rp6-verb). It joins the four modules: `gather` reads the facts, `scrub` takes ou
 private, `form` writes the draft's bytes, and `send` shows them on the terminal device and files
 them after the typed word.
 
-The words: none (the drafts and their state), `new [TOOL]`, `show`, `strike WORD...`, `drop
+The words: none (the drafts and their state), `new [TOOL]` (with `--request`, `--wants` and
+`--why`, a request: packet iw1-request), `show`, `strike WORD...`, `drop
 SECTION...`, `edit`, `reword FILE`, `send` and `discard`. A draft is a folder of
 ${XDG_STATE_HOME:-~/.local/state}/agentik-suite/issues/, mode 0700: `issue.md`, the exact bytes,
 and `draft.json`, its fields, repo, fingerprint and counts; `sent.json` once it is filed. Raw text
@@ -37,7 +38,12 @@ ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4}\Z")
 READ_CAP = 1 << 20  # bytes of a draft or a render read back
 # The cut of a free value scrubbed again (A1), by its key: gather's bounds, the title's own.
 CAPS = {"ran": gather.RAN, "expected": gather.EXPECTED, "happened": gather.LINE,
-        "title": form.TITLE_BYTES, "name": gather.ROW_NAME, "detail": gather.ROW_DETAIL}
+        "title": form.TITLE_BYTES, "name": gather.ROW_NAME, "detail": gather.ROW_DETAIL,
+        "wants": gather.LINE, "why": gather.LINE}
+# A problem's flags, none of which goes with --request (packet iw1-request R1), by their keys
+PROBLEM_FLAGS = (("ran", "--ran"), ("exit", "--exit"), ("output", "--output"), ("expected", "--expected"),
+                 ("render", "--render"))
+REQUEST_FLAGS = (("wants", "--wants"), ("why", "--why"))
 HIGHLIGHT = "7"  # a placeholder or an unsure span, on a terminal
 
 
@@ -56,7 +62,8 @@ def takes(o, nouns):
             o["render"] and word != "new":
         return False
     if word == "new":
-        return len(rest) <= 1 and (o["exit"] is None or _exit(o["exit"]) is not None)
+        return len(rest) <= 1 and (o["exit"] is None or _exit(o["exit"]) is not None) and \
+            _mixed(o) is None
     if word == "strike":
         return bool(rest)
     if word == "drop":
@@ -64,6 +71,19 @@ def takes(o, nouns):
     if word == "reword":
         return len(rest) == 1
     return not rest and not (word == "send" and o["yes"])
+
+
+def _mixed(o):
+    """(message id, flag) of the first flag that does not go with the kind --request chooses."""
+    if o.get("request"):
+        for key, flag in PROBLEM_FLAGS:
+            if o.get(key) not in (None, False):
+                return "err.issue.request.flag", flag
+    else:
+        for key, flag in REQUEST_FLAGS:
+            if o.get(key) is not None:
+                return "err.issue.request.alone", flag
+    return None
 
 
 def _exit(value):
@@ -379,9 +399,14 @@ def _new(cmd, nouns):
     o, t, env = cmd.opts, cmd.t, cmd.env
     if len(nouns) > 1:
         cmd._no_nouns(nouns[1:])
+    mixed = _mixed(o)
+    if mixed:
+        raise _usage(cmd, "request_flag", mixed[0], flag=mixed[1])
     root = drafts_dir(env)
     if os.path.lexists(root):  # a draft is never made through a link (review 1 F4's kind)
         _private_path(cmd, root, True)
+    if o["request"]:
+        return _new_request(cmd, nouns, root)
     public = _public(cmd)
     m = _machine(cmd, public)
     exit_code = None
@@ -415,20 +440,14 @@ def _new(cmd, nouns):
     happened = lines[-1] if lines else rows[0]["detail"] if rows else ""
     launchers = {name: "agentik-" + name for name in public["tools"]}
     first = form.draft(facts, tool, happened, happened, "0" * 12)
-    subject = form.subject(tool, first["ran"], first["exit"], first["rows"], launchers)
+    subject = form.subject(tool, first["ran"], first["exit"], first["rows"], launchers,
+                           happened=first["happened"])
     parts = subject.split(":")
     verb = parts[2] if parts[0] in ("ran", "check") and parts[1] != "other" else ""
     fields = form.draft(facts, tool, form.title(verb, happened), happened,
                         form.fingerprint(tool, subject))
     fields, went = form.fit(layer.guard(fields))
-    data = form.build(fields)
-    path = _make(root)
-    counts = _counts(data, layer.written())
-    meta = {"schema": "agentik.issue-draft/1", "id": os.path.basename(path), "tool": tool,
-            "repo": public["tools"][tool], "fingerprint": fields["fingerprint"],
-            "title": fields["title"], "counts": counts, "unsure": layer.unsure, "fields": fields}
-    term.keep(os.path.join(path, "issue.md"), data)
-    term.keep(os.path.join(path, "draft.json"), (json.dumps(meta, indent=1) + "\n").encode("utf-8"))
+    path, meta, data, counts = _keep_new(root, public, tool, fields, layer)
     said = None
     if o["render"]:
         said = _render(cmd, {"id": meta["id"], "path": path, "meta": meta}, fields, public, data)
@@ -441,8 +460,27 @@ def _new(cmd, nouns):
                 pass
             return 128 + said["stopped"]
     unsure = meta["unsure"]
-    if o["json"]:
-        t.json(dict({"schema": SCHEMA, "ok": True, "id": meta["id"], "path": path, "tool": tool,
+    return _done_new(cmd, path, meta, data, counts, unsure, m, went, said)
+
+
+def _keep_new(root, public, tool, fields, layer):
+    """(path, meta, data, counts): a new draft's folder, its bytes and its draft.json written."""
+    data = form.build(fields)
+    path = _make(root)
+    counts = _counts(data, layer.written())
+    meta = {"schema": "agentik.issue-draft/1", "id": os.path.basename(path), "tool": tool,
+            "repo": public["tools"][tool], "fingerprint": fields["fingerprint"],
+            "title": fields["title"], "counts": counts, "unsure": layer.unsure, "fields": fields}
+    term.keep(os.path.join(path, "issue.md"), data)
+    term.keep(os.path.join(path, "draft.json"), (json.dumps(meta, indent=1) + "\n").encode("utf-8"))
+    return path, meta, data, counts
+
+
+def _done_new(cmd, path, meta, data, counts, unsure, m, went, said=None):
+    """new's answer: the JSON object, or the draft printed whole, its counts and the warning."""
+    t = cmd.t
+    if cmd.opts["json"]:
+        t.json(dict({"schema": SCHEMA, "ok": True, "id": meta["id"], "path": path, "tool": meta["tool"],
                      "repo": meta["repo"], "size": len(data),
                      "counts": {k: v["n"] for k, v in counts.items()}, "unsure": len(unsure),
                      "went": [list(w) for w in went]}, **({"render": said} if said else {})))
@@ -454,6 +492,54 @@ def _new(cmd, nouns):
     _report(cmd, data, counts, unsure, m, went, meta["repo"])
     t.hint("hint.issue.new", _slots(cmd))
     return 0
+
+
+# ---- a request (packet iw1-request) --------------------------------------------------------
+
+def request_fields(m, tool, wants, why, versions, system):
+    """(fields, layer) of a request (R1, R2): Wants and Why each read whole, through layer 1,
+    folded to one line, cut to gather's line bound, scrubbed again where the cut left a shape and
+    `unreadable` where one still reads; then the form's guard over every free value."""
+    layer = _Layer(m, [v for v in (wants, why) if isinstance(v, str)])
+
+    def one(value):
+        if value is None:
+            return None
+        text = gather._cut(form._one_line(layer(gather._free(value))).strip(), gather.LINE)
+        if layer.dirty(text):
+            text = gather._cut(form._one_line(layer(text)).strip(), gather.LINE)
+        return gather.UNREADABLE if layer.dirty(text) else text
+
+    fields = form.request(tool, one(wants), one(why), versions, system, suite=gather._suite())
+    return layer.guard(fields), layer
+
+
+def _new_request(cmd, nouns, root):
+    """`new [TOOL] --request`: the tool named, else the suite; Wants and Why as given, asked on a
+    terminal where left out, never made up. No doctor, no checks, no plugins, no output."""
+    o, env = cmd.opts, cmd.env
+    public = _public(cmd)
+    m = _machine(cmd, public)
+    tools = public["tools"]
+    if nouns:
+        _tool(cmd, public, nouns[0], None)
+    tool = nouns[0] if nouns else "suite" if "suite" in tools else sorted(tools)[0]
+    rows = gather.found(env, public, cmd.cwd)
+    _foreign(cmd, rows, tool)
+    wants, why = o["wants"], o["why"]
+    if wants is None and _terminal(cmd):
+        wants = _ask(cmd, "issue.ask.wants")
+    if not (wants or "").strip():
+        raise _usage(cmd, "no_wants", "err.issue.request.wants")
+    if why is None and _terminal(cmd):
+        why = _ask(cmd, "issue.ask.why")
+    why = why if (why or "").strip() else None
+    other = {n for n, row in rows.items() if gather.elsewhere(row)}
+    versions = gather.versions(env, public, gather._installed(env), [], other)
+    fields, layer = request_fields(m, tool, wants, why, versions, gather.system(env))
+    fields, went = form.fit(fields)
+    path, meta, data, counts = _keep_new(root, public, tool, fields, layer)
+    return _done_new(cmd, path, meta, data, counts, layer.unsure, m, went)
 
 
 def _render(cmd, d, fields, public, data):
@@ -658,6 +744,10 @@ def _drop(cmd, nouns):
                          sections=", ".join(form.SECTIONS))
     d, public = _target(cmd), _public(cmd)
     _data, fields = _load(cmd, d, public)
+    held = form.sections(fields)
+    for noun in nouns:  # a request holds two of the five (R4)
+        if noun not in held:
+            raise _usage(cmd, "no_section", "err.issue.drop.request", section=noun, sections=", ".join(held))
     _save(cmd, d, form.drop(fields, *nouns))
     if cmd.opts["json"]:
         _json(cmd, d, dropped=list(dict.fromkeys(nouns)))
@@ -722,6 +812,7 @@ def _edit(cmd, nouns):
 
 
 REWORD = re.compile(r"(Happened|Expected): ?(.*)\Z")
+REWORD_REQUEST = re.compile(r"(Wants|Why): ?(.*)\Z")  # a request's two lines (R4)
 
 
 def _reword(cmd, nouns):
@@ -729,17 +820,19 @@ def _reword(cmd, nouns):
         raise _usage(cmd, "no_file", "err.issue.reword.file")
     d, public = _target(cmd), _public(cmd)
     _data, fields = _load(cmd, d, public)
+    request = fields.get("kind") == form.KIND
+    pattern, mid = (REWORD_REQUEST, "err.issue.reword.request") if request else (REWORD, "err.issue.reword.file")
     try:
         text = _read_file(cmd, nouns[0]).decode("utf-8")
     except UnicodeDecodeError:
-        raise _usage(cmd, "no_file", "err.issue.reword.file")
+        raise _usage(cmd, "no_file", mid)
     render = {}
     for line in text.splitlines():
-        mt = REWORD.match(line.strip())
+        mt = pattern.match(line.strip())
         if mt:
             render[mt.group(1).lower()] = mt.group(2).strip()
-    if set(render) != {"happened", "expected"}:
-        raise _usage(cmd, "no_file", "err.issue.reword.file")
+    if set(render) != set(form.prose(fields)):
+        raise _usage(cmd, "no_file", mid)
     kinds, added, _data = _rendered(cmd, d, fields, public, render)
     if kinds:
         if cmd.opts["json"]:
@@ -761,20 +854,21 @@ def _rendered(cmd, d, fields, public, render):
     of the nothing-new check's misses, the words it added, the bytes saved). A miss leaves the
     draft as it was and returns no bytes; a pass puts the two values, runs layer 1 over them
     again and saves them with each added word unsure (design/22 item 10, R1-F11)."""
-    if fields["expected"] is None:
-        render["expected"] = ""
+    first, second = form.prose(fields)  # Happened and Expected, or a request's Wants and Why
+    if fields[second] is None:
+        render[second] = ""
     misses = form.nothing_new(render, fields)
     if misses:
         return list(dict.fromkeys(k for k, _ in misses)), [], None
     m = _machine(cmd, public)
-    new = form.put(fields, "happened", render["happened"])
-    if fields["expected"] is not None:
-        new = form.put(new, "expected", render["expected"])
+    new = form.put(fields, first, render[first])
+    if fields[second] is not None:
+        new = form.put(new, second, render[second])
     layer = _Layer(m, [v for _, _, v in form.free(new)])
-    new = layer.guard(layer.form(new, ("happened", "expected")))
+    new = layer.guard(layer.form(new, (first, second)))
     # the words the render added, read from what the layer made of it: nothing of a render is
     # printed or saved before the scrub (review 1 F2, design/22 item 14)
-    added = form.added({"happened": new["happened"], "expected": new["expected"] or ""}, fields)
+    added = form.added({first: new[first], second: new[second] or ""}, fields)
     unsure = list(dict.fromkeys(list(d["meta"].get("unsure") or []) + added + layer.unsure))
     d["meta"]["unsure"] = unsure
     return [], added, _save(cmd, d, new, unsure)

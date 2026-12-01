@@ -90,6 +90,7 @@ Each item below is one message the command prints, by its id; the writer in `ter
 - `flag.web`: Send the issue by the browser's new-issue page, not through gh.
 - `flag.not_a_duplicate`: Go on to the screen though an open issue holds this failure.
 - `flag.render`: Render Happened and Expected by the narrator; added words drop the render.
+- `flag.request`: Draft a request, an idea, a wish or a question, in place of a problem.
 - `flag.prefix`: Place the command under this folder's bin, not under ~/.local.
 - `flag.force`: Place this command even where the one in place is newer.
 - `flag.kind`: What to write. The one kind is hq.
@@ -97,6 +98,8 @@ Each item below is one message the command prints, by its id; the writer in `ter
 - `flag.exit`: The exit code that command gave.
 - `flag.output`: A file that holds the last lines that command printed.
 - `flag.expected`: What you expected that command to do.
+- `flag.wants`: What you want the tool to do, in one line (with --request).
+- `flag.why`: Why you want it, in one line (with --request).
 - `flag.as_login`: The gh account to send the issue as.
 - `flag.issues_all`: List every open issue, the triaged and deferred ones too.
 - `flag.repos`: Read this OWNER/NAME in place of the suite's repos; give it once a repo.
@@ -982,6 +985,8 @@ The picker's fixed words (row sc12-picker); a refusal's `!` is the writer's mark
 - `issue.ask.tool`: Which tool failed? One of `{tools}`, or Enter for the suite:
 - `issue.ask.ran`: The command that failed, or Enter for none:
 - `issue.ask.expected`: What you expected it to do, or Enter to leave it out:
+- `issue.ask.wants`: What do you want the tool to do? One line:
+- `issue.ask.why`: Why do you want it? One line, or Enter to leave it out:
 - `issue.new.done`: Drafted for `{tool}`. Nothing has left this machine.
 - `issue.new.mark`: line `{line}` holds `{marks}`
 - `issue.new.replaced`: replaced `{n}` `{kind}` on line `{lines}`
@@ -1017,6 +1022,9 @@ The picker's fixed words (row sc12-picker); a refusal's `!` is the writer's mark
 - `err.issue.tool`: `{tool}` is no tool an issue can name; one of `{tools}`
 - `err.issue.source`: `{tool}` is from another source here, so report to its keepers; other drafts mark it
 - `err.issue.exit`: `{flag}` takes a number from 0 to 255, not `{value}`
+- `err.issue.request.flag`: `{flag}` tells of a problem, so it does not go with --request
+- `err.issue.request.alone`: `{flag}` goes with --request alone
+- `err.issue.request.wants`: a request needs --wants, what you want in one line; nothing was written
 - `err.issue.form`: the draft `{id}` does not read back as the form at line `{line}`
 - `err.issue.unreadable`: `{path}` cannot be read as a regular file
 - `err.issue.unreadable.draft`: `{name}` of the draft `{id}` cannot be read as a regular file
@@ -1027,11 +1035,13 @@ The picker's fixed words (row sc12-picker); a refusal's `!` is the writer's mark
 - `err.issue.strike`: strike takes the words to strike
 - `err.issue.drop`: `{section}` is no part of the draft; one of `{sections}`
 - `err.issue.drop.none`: drop takes the parts to drop, of `{sections}`
+- `err.issue.drop.request`: `{section}` is no part of a request; one of `{sections}`
 - `err.issue.edit.tty`: edit opens an editor, so it runs only on your own terminal
 - `err.issue.edit.none`: neither VISUAL nor EDITOR names an editor that starts
 - `err.issue.edit.form`: the saved draft does not read back as a form at line `{line}`; it is unchanged
 - `err.issue.edit.source`: `{tool}` is from another source, so its row stays `another source`; nothing is saved
 - `err.issue.reword.file`: reword takes one file of two lines, Happened and Expected
+- `err.issue.reword.request`: reword takes one file of two lines, Wants and Why
 - `err.issue.render`: --render renders a new draft, so it goes with new alone
 - `issue.render.none`: No narrator render script is installed, so the template stands unchanged.
 - `issue.render.start`: The narrator's script could not start, so the template stands unchanged.
