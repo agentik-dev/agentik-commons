@@ -8,7 +8,7 @@ cache where its stamp matches; it starts no process, writes nothing and refuses 
 name is a name by `NOUN` or a flag of the tables, and a summary one plain line cut to 80 columns,
 so what a tool's describe holds is data and never shell text (D4).
 """
-from . import config, doctor, init, issue, plan, term, tools
+from . import config, doctor, init, issue, issues, plan, term, tools
 
 SHELLS = ("zsh", "bash")
 CALLBACK = "words"
@@ -189,6 +189,8 @@ def _nouns(cmd, cli, verb, nouns):
         return [(s, "") for s in SHELLS]
     if verb == "issue":
         return [(w, "") for w in issue.WORDS]
+    if verb == "issues":
+        return [(w, "") for w in issues.WORDS]
     if verb == "help":
         return _verbs(cmd, cli) + _first(cmd, claims=False)
     return []

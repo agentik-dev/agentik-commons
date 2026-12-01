@@ -28,7 +28,10 @@ and starts each tool's status reads and ps, each under its wall, and --check sta
 setup starts the plan's commands and writes what they write and its journal; install-cli writes
 under its prefix; doctor writes nothing itself, and starts each listed tool's own doctor; issue
 drafts a report of a problem under ${XDG_STATE_HOME:-~/.local/state}/agentik-suite/issues/ and
-files it only when a person types send on the terminal device (issue.py).
+files it only when a person types send on the terminal device (issue.py); issues reads the open
+issues of the suite's public repos, and replies, closes and labels one through a scan that refuses
+on any hit (issues.py), taking --check, --all, --dry-run, and --repo OWNER/NAME, repeatable, and
+--as REASON, each with a value under issues alone.
 """
 import difflib
 import os
@@ -40,12 +43,12 @@ import time
 import agentik_install
 import agentik_records
 
-from . import apply, completion, config, doctor, inbox, init, install, issue, plan, prog, remove, status, term, tools, update
+from . import apply, completion, config, doctor, inbox, init, install, issue, issues, plan, prog, remove, status, term, tools, update
 
-VERBS = ("help", "version", "setup", "update", "remove", "config", "describe", "status", "install-cli", "doctor", "inbox", "issue", "init", "records",
+VERBS = ("help", "version", "setup", "update", "remove", "config", "describe", "status", "install-cli", "doctor", "inbox", "issue", "issues", "init", "records",
          "completion")
 KEPT = ("rows", "guard")  # words kept for one tool's claim, named in kept.json beside the package (row ak9c R2)
-WRITES = ("setup", "update", "remove", "install-cli", "issue", "init")
+WRITES = ("setup", "update", "remove", "install-cli", "issue", "issues", "init")
 FLAGS = (("--json", None, "json"), ("--quiet", "-q", "quiet"), ("--no-color", None, "no_color"),
          ("--help", "-h", "help"))
 WRITE_FLAGS = (("--dry-run", None, "dry_run"), ("--yes", "-y", "yes"))
@@ -59,6 +62,10 @@ DOCTOR_FLAGS = (("--all", None, "all"),)
 REMOVE_FLAGS = (("--all", None, "remove_all"),)
 ISSUE_FLAGS = (("--check", None, "check"), ("--web", None, "web"),
                ("--not-a-duplicate", None, "not_a_duplicate"), ("--render", None, "render"))
+# `issues`' own (row iw2-issues R1): its --all a key of its own, so doctor's keeps its gloss; --repo,
+# repeatable, and --as, close's reason, each a value read so only where the line's verb is `issues`
+ISSUES_FLAGS = (("--check", None, "check"), ("--all", None, "issues_all"), ("--dry-run", None, "dry_run"))
+ISSUES_VALUES = (("--repo", None, "repos"), ("--as", None, "close_as"))
 PICK_FLAGS = (("--pick", None, "pick"),)  # setup's list of plugins (row sc15-setup-pick R5)
 # `inbox answer`'s two flags with a value, read so only where the line's verb is `inbox` (row
 # in5b-inbox-answer R1): setup's and config's --pick stay switches. Not in VERB_FLAGS, so no Tab word.
@@ -74,6 +81,7 @@ VERB_FLAGS["inbox"] = STATUS_FLAGS
 VERB_FLAGS["doctor"] = DOCTOR_FLAGS
 VERB_FLAGS["remove"] = WRITE_FLAGS + REMOVE_FLAGS
 VERB_FLAGS["issue"] = WRITE_FLAGS + ISSUE_FLAGS
+VERB_FLAGS["issues"] = ISSUES_FLAGS + ISSUES_VALUES
 VALUE_FLAGS = {"--ps": ("ps", "status"), "--now": ("now", "status"),  # test hooks: flag, key, verb
                "--prefix": ("prefix", "install-cli"),
                "--ran": ("ran", "issue"), "--exit": ("exit", "issue"), "--output": ("output", "issue"),
@@ -161,6 +169,7 @@ def _parse(argv):
     opts.update({key: None for key, _ in VALUE_FLAGS.values()})
     opts.update({key: None for _, _, key in ANSWER_VALUES})
     opts["answer_bare"] = ()  # inbox answer's --pick or --say given with no value (review 1 F1)
+    opts["repos"], opts["close_as"] = (), None  # issues' --repo and --as (row iw2-issues R1)
     words, bad, rest, at, bad_at, bare = [], None, False, [], None, []
     args = iter(enumerate(argv))
     for i, arg in args:
@@ -179,6 +188,15 @@ def _parse(argv):
                 opts["pick_label" if flag == "--pick" else "say"] = value
             else:
                 bare.append((i, arg))
+        elif words[:1] == ["issues"] and flag in ("--repo", "--as"):
+            if not eq and i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+                eq, value = True, next(args)[1]
+            if not eq:
+                bad, bad_at = (flag, i) if bad is None else (bad, bad_at)
+            elif flag == "--repo":
+                opts["repos"] += (value,)
+            else:
+                opts["close_as"] = value
         elif flag in VALUE_FLAGS:
             value = value if eq else next(args, (None, None))[1]
             if flag == "--prefix" and (value is None or value.startswith("-")):
@@ -201,7 +219,7 @@ def _parse(argv):
                 opts["pick"] = True
             elif bad is None or i < bad_at:
                 bad, bad_at = flag, i
-    opts["remove_all"] = opts["config_all"] = opts["all"]
+    opts["remove_all"] = opts["config_all"] = opts["issues_all"] = opts["all"]
     opts["config_pick"] = opts["pick"]  # config's --pick, setup's key and gloss kept (row sc14-config-pick R1)
     return opts, words, bad, at, bad_at
 
@@ -251,6 +269,8 @@ def _takes(verb, o, nouns):
         return not (o["check"] and any(inbox.number(n) for n in nouns))
     if verb == "issue":
         return issue.takes(o, nouns)
+    if verb == "issues":
+        return issues.takes(o, nouns)
     if verb == "describe":
         return o["json"] and (len(nouns) <= 2 if nouns[:1] == ["sources"] else
                               not nouns or (nouns[0] == "config" and len(nouns) <= 2))
@@ -350,6 +370,8 @@ class Command:
         writes = verb in WRITES and not opts["dry_run"] and not opts["help"]
         if verb == "issue" and not opts["help"]:
             writes = not issue.reads(words[1:])
+        if verb == "issues" and not opts["help"]:  # a write offered with --dry-run alone (iw2 R1)
+            writes = issues.writes(words[1:]) and not opts["dry_run"]
         if verb == "inbox" and words[1:2] == ["answer"] and not opts["help"]:
             writes = not opts["dry_run"]  # it drives a writer verb (row in5b-inbox-answer R10)
         door = prog.form(self.env, self.tool)[0] != "typed"
@@ -832,6 +854,11 @@ class Command:
 
     def do_issue(self, nouns):
         return issue.do_issue(self, nouns)
+
+    # ---- issues ---------------------------------------------------------------------------
+
+    def do_issues(self, nouns):
+        return issues.do_issues(self, nouns)
 
     # ---- init -----------------------------------------------------------------------------
 
