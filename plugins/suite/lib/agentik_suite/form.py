@@ -531,9 +531,23 @@ def _read_fold(r, f):
     r.blank()
 
 
-def parse(data, tools):
+def _cut_line(line):
+    """A title line over TITLE_BYTES cut to it as `_cut` cuts, with its kind's prefix; any other
+    line as it is."""
+    m = re.fullmatch(r"(%s) (.+)" % _NAME, line)
+    if not m or len(line.encode("utf-8", "surrogatepass")) <= TITLE_BYTES:
+        return line
+    tool, rest = m.groups()
+    if rest.startswith(ASKS):
+        return "%s %s%s" % (tool, ASKS, _cut(_asks(tool), rest[len(ASKS):]))
+    return "%s %s" % (tool, _cut(tool, rest))
+
+
+def parse(data, tools, cut=False):
     """The fields of the form's bytes, `tools` the names a draft may hold. Strict: it raises
-    NotTheForm, with the line it stopped at, unless the fields write again to the same bytes."""
+    NotTheForm, with the line it stopped at, unless the fields write again to the same bytes.
+    With `cut`, a title line over its bound is cut to it first, as an edit types it
+    (iw4-title-strike R3)."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as err:
@@ -542,6 +556,8 @@ def parse(data, tools):
     if lines[-1] != "":
         raise NotTheForm(len(lines), "no line break at the end")
     lines.pop()
+    if cut and lines:
+        lines[0] = _cut_line(lines[0])
     fields = _read(lines, set(tools))
     try:
         again = _render(fields)[0]
@@ -636,7 +652,10 @@ def _asks(tool):
 
 def _cut(tool, text):
     """The title in TITLE_BYTES with its tool, cut on a character's edge and, when the cut falls
-    inside a placeholder, before it (rp6 review 1 F1: no cut of the form's lands in one)."""
+    inside a placeholder, before it (rp6 review 1 F1: no cut of the form's lands in one); a cut
+    that falls inside a word ends at the last whole word before it, so no prefix of a word stands
+    in a title, and a first word longer than the bound alone is cut on a character's edge
+    (iw4-title-strike R2)."""
     line = "%s %s" % (tool, _one_line(text).strip())
     data = line.encode("utf-8")
     if len(data) > TITLE_BYTES:
@@ -645,9 +664,120 @@ def _cut(tool, text):
             if mt.start() < end < mt.end():
                 end = mt.start()
                 break
+        start = len(tool) + 1
+        if start < end < len(line) and not line[end].isspace() and not line[end - 1].isspace():
+            gaps = [mt.start() for mt in re.finditer(r"\s", line[start:end])]
+            if gaps:
+                end = start + gaps[-1]
         line = line[:end]
     cut = line[len(tool) + 1:].strip()
     return cut or EMPTY
+
+
+def _source(fields):
+    """The field a title is cut from: a request's Wants, a problem's Happened."""
+    return fields.get("wants") if fields.get("kind") == KIND else fields.get("happened")
+
+
+def retitle(before, after):
+    """`after`, its title cut again from its source as it stands, when `before`'s title was cut
+    from `before`'s source (after a problem's verb and `: `, where its title holds one) and the
+    source moved; else `after` as it is. A strike, drop or edit thus leaves no prefix of a word it
+    took out in the title (iw4-title-strike R1); a title the person wrote stays theirs."""
+    old, new = _source(before), _source(after)
+    if old == new or before.get("kind") != after.get("kind"):
+        return after
+    have, said = before["title"], _one_line(old or "").strip()
+    verbs = [""]
+    if after.get("kind") != KIND and ": " in have:
+        verbs.append(have[:have.index(": ")])
+    for verb in verbs:
+        if (verb + ": " + said if verb else said).startswith(have):
+            break
+    else:
+        return after
+    if verb:
+        now = after["title"]
+        if ": " not in now:
+            return after
+        verb = now[:now.index(": ")]
+    return put(after, "title", title(verb, new or ""))
+
+
+STRUCK = re.compile(r"<struck-[1-9][0-9]*>")
+
+
+def _title_line(fields, text):
+    """The title line's bytes with `text` for the title, its kind's prefix before it."""
+    head = _asks(fields["tool"]) if fields.get("kind") == KIND else fields["tool"]
+    return ("%s %s" % (head, text)).encode("utf-8", "surrogatepass")
+
+
+def _pairs(struck):
+    """The [word, placeholder] pairs of a draft's list of struck words, any other item left out."""
+    return [(w, p) for w, p in (i for i in struck or () if isinstance(i, (list, tuple)) and len(i) == 2)
+            if isinstance(w, str) and w and isinstance(p, str) and STRUCK.fullmatch(p)]
+
+
+def _tail(text, word, inside):
+    """Where a proper prefix of `word`, in any case, ends `text`: from a word's edge, or anywhere
+    with `inside`; None where none does. The longest prefix is the first tried."""
+    for n in range(len(word) - 1, 0, -1):
+        mt = re.search(re.escape(word[:n]) + r"\Z", text, re.I)
+        if mt and (inside or mt.start() == 0 or not re.match(r"\w", text[mt.start() - 1])):
+            return mt.start()
+    return None
+
+
+def unstruck(fields, struck):
+    """`fields` with no struck word in the title, `struck` the draft's [word, placeholder] pairs:
+    a word held whole there is struck as `scrub.strike` finds it (in any case; from four letters
+    inside a longer word), and a title that ends in a proper prefix of one loses that prefix and
+    any `:` before it. A prefix counts from a word's edge, or inside a word where the title line
+    stands within a character of its bound, as a cut on a character's edge leaves it. Every save
+    and `send` pass the title through here, one a person typed too (iw4-title-strike brief 2)."""
+    pairs = _pairs(struck)
+    if not pairs:
+        return fields
+    have = text = fields["title"]
+    for word, ph in sorted(pairs, key=lambda p: -len(p[0])):
+        pat = re.escape(word) if len(word) >= 4 else r"(?<!\w)%s(?!\w)" % re.escape(word)
+        parts = STRUCK.split(text)
+        marks = STRUCK.findall(text)
+        parts = [re.sub(pat, lambda _mt: ph, part, flags=re.I) for part in parts]
+        text = "".join(p + (marks[i] if i < len(marks) else "") for i, p in enumerate(parts))
+    while text:
+        inside = len(_title_line(fields, text)) > TITLE_BYTES - 4
+        ends = [at for at in (_tail(text, w, inside) for w, _ in pairs) if at is not None]
+        if not ends:
+            break
+        text = text[:min(ends)].rstrip().rstrip(":").rstrip()
+    if text == have:
+        return fields
+    return put(fields, "title", text)
+
+
+def held(fields):
+    """[[text, placeholder]]: the list of struck words of a draft that kept none (0.7.60),
+    rebuilt from its fields. A strike there struck the title with the body, so all a title can
+    hold of a struck word is the cut's prefix at its end, where the source (a request's Wants, a
+    problem's Happened) holds the placeholder: the title, after a problem's verb or not, reads as
+    a whole-word tail of the source up to that placeholder, then that text, and its line stands
+    within a character of the bound."""
+    said = _one_line(_source(fields) or "").strip()
+    have = fields["title"]
+    if not STRUCK.search(said) or len(_title_line(fields, have)) <= TITLE_BYTES - 4:
+        return []
+    heads = [have] + ([have[have.index(": ") + 2:]] if ": " in have else [])
+    starts = [0] + [mt.end() for mt in re.finditer(r"\s+", said)]
+    for mt in STRUCK.finditer(said):
+        for head in heads:
+            for s in starts:
+                lit = said[s:mt.start()]
+                rest = head[len(lit):]
+                if s < mt.start() and head.startswith(lit) and rest.strip() and not STRUCK.search(rest):
+                    return [[rest.strip(), mt.group()]]
+    return []
 
 
 def draft(facts, tool, title, happened, fingerprint):
