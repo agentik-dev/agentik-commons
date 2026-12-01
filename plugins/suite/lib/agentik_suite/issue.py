@@ -447,6 +447,7 @@ def _new(cmd, nouns):
     fields = form.draft(facts, tool, form.title(verb, happened), happened,
                         form.fingerprint(tool, subject))
     fields, went = form.fit(layer.guard(fields))
+    fields = _stamp(fields)  # from the words as they stand (review 1 F2, F3)
     path, meta, data, counts = _keep_new(root, public, tool, fields, layer)
     said = None
     if o["render"]:
@@ -696,10 +697,20 @@ def _read_file(cmd, path, draft=None):
         os.close(fd)
 
 
+def _stamp(fields):
+    """The fields with their fingerprint computed again from what they hold now: the tool's own
+    launcher is `agentik-<tool>`, as `new` names it."""
+    return form.stamp(fields, {fields["tool"]: "agentik-" + fields["tool"]})
+
+
 def _save(cmd, d, fields, unsure=None):
+    """Every strike, drop, edit and reword saves through here, so the marker's fingerprint is
+    the hash of the saved words alone: a struck word is never in it (review 1 F2)."""
+    fields = _stamp(fields)
     data = form.build(fields)
     term.keep(os.path.join(d["path"], "issue.md"), data)
-    meta = dict(d["meta"], fields=fields, title=fields["title"], counts=_counts(data))
+    meta = dict(d["meta"], fields=fields, title=fields["title"], fingerprint=fields["fingerprint"],
+                counts=_counts(data))
     if unsure is not None:
         meta["unsure"] = unsure
     term.keep(os.path.join(d["path"], "draft.json"), (json.dumps(meta, indent=1) + "\n").encode("utf-8"))

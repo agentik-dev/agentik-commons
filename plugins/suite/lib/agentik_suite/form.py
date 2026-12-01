@@ -299,9 +299,13 @@ def free(fields):
 
 
 def put(fields, key, value):
-    """A copy of the fields with the one free value `key` replaced."""
+    """A copy of the fields with the one free value `key` replaced; a title is cut again to its
+    bound with its kind's prefix, so a strike that grows it never breaks the form (iw1-request
+    review 1 F1)."""
     f = _copy(fields)
-    if key in SINGLE:
+    if key == "title":
+        f[key] = _cut(_asks(f["tool"]) if f.get("kind") == KIND else f["tool"], value)
+    elif key in SINGLE:
         f[key] = value
     elif key == "lines":
         f["lines"] = value.split("\n")
@@ -556,8 +560,9 @@ def subject(tool, ran, exit, rows, launchers, happened=None):
     `ran:<tool>:<verb>:<exit>`; any other command `ran:other:<exit>`; no command, the tool's first
     failing row, else its first row, `check:<tool>:<name>:<eight words of its detail>`, a word a
     maximal run of letters and digits, lowercased, and one that holds a digit dropped whole. No
-    command and no row of the tool: with `happened` given, `happened:<tool>:<its words>` (packet
-    iw1-request R3, R2-F1), so two such problems of one tool are two issues; else `check:<tool>::`."""
+    command and no failing row of the tool: with `happened` given, `happened:<tool>:<its words>`
+    (packet iw1-request R3, R2-F1; review 1 F4), so two such problems of one tool are two issues;
+    else as before, the tool's first row or `check:<tool>::`."""
     code = "" if exit is None else str(exit)
     words = (ran or "").split()
     if words:
@@ -572,9 +577,12 @@ def subject(tool, ran, exit, rows, launchers, happened=None):
         verb = rest[0] if rest and re.fullmatch("[a-z]{1,20}", rest[0]) else ""
         return "ran:%s:%s:%s" % (tool, verb, code)
     mine = [row for row in rows or [] if row[0] == tool]
-    mine = [row for row in mine if row[1] == "fail"] or mine
+    failing = [row for row in mine if row[1] == "fail"]
+    if not failing and happened is not None:
+        return "happened:%s:%s" % (tool, _words_of(happened))
+    mine = failing or mine
     if not mine:
-        return "check:%s::" % tool if happened is None else "happened:%s:%s" % (tool, _words_of(happened))
+        return "check:%s::" % tool
     name = re.sub(r"\d", "", mine[0][2])
     detail = [w.lower() for w in re.findall(r"[^\W_]+", mine[0][3]) if not re.search(r"\d", w)][:8]
     return "check:%s:%s:%s" % (tool, name, " ".join(detail))
@@ -588,6 +596,20 @@ def _words_of(text):
 def wish(tool, text):
     """A request's subject (R3): `want:<tool>:` and the words of the first line of Wants, lowered."""
     return "want:%s:%s" % (tool, _words_of(text))
+
+
+def stamp(fields, launchers):
+    """A copy whose fingerprint is computed from the fields as they stand, the words that will be
+    sent and no other (iw1-request review 1 F2, F3): a request's `wish` of its Wants; a problem's
+    `subject`, its Happened, else its Expected where Happened is empty, standing for the words."""
+    f = _copy(fields)
+    if f.get("kind") == KIND:
+        said = wish(f["tool"], f["wants"])
+    else:
+        said = subject(f["tool"], f["ran"], f["exit"], f["rows"], launchers,
+                       happened=f["happened"] or f["expected"] or "")
+    f["fingerprint"] = fingerprint(f["tool"], said)
+    return f
 
 
 def fingerprint(tool, subject):
@@ -605,6 +627,11 @@ def title(verb, line):
     if not verb or re.match(re.escape(verb) + r"(?![\w-])", line):
         return line or (verb or "")
     return "%s: %s" % (verb, line) if line else verb
+
+
+def _asks(tool):
+    """A request's title before its words, `<tool> request:`, as `_cut` takes it."""
+    return " ".join((tool, ASKS.strip()))
 
 
 def _cut(tool, text):
@@ -689,7 +716,7 @@ def request(tool, wants, why, versions, system, suite="suite"):
     wants = _one_line(wants or "")
     rows = [v for v in versions or [] if v.get("name") in (suite, tool)]
     items, version = _versions(rows, tool)
-    return {"kind": KIND, "tool": tool, "title": _cut(tool + " " + ASKS.strip(), wants), "wants": wants,
+    return {"kind": KIND, "tool": tool, "title": _cut(_asks(tool), wants), "wants": wants,
             "why": None if why is None else _one_line(why), "versions": items, "system": _system(system),
             "version": version, "fingerprint": fingerprint(tool, wish(tool, wants))}
 
