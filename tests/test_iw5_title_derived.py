@@ -171,8 +171,8 @@ class TypedTest(Derived):
         self.assertEqual(self.issue("strike", "initech")[0], 0)
         code, screen, out = self.edit(first=ASKS + "hush INITECH, initechcorp, its Inité in")
         self.assertEqual(code, 0, screen)
-        want = ASKS + "hush <struck-1>, <struck-1>, its <struck-1> <struck-1>"
-        self.assertEqual(self.title(), want)  # `in`, a prefix of the struck word: the cost
+        want = ASKS + "hush <struck-1>, <struck-1>, its <struck-1> in"
+        self.assertEqual(self.title(), want)  # `in`, two letters of the struck word, stays (H2)
         code, screen, out = self.pty_send()
         self.assertEqual(code, 0, screen)
         self.assertEqual(self.sent()[0], want)
@@ -264,35 +264,143 @@ class Review1Test(Derived):
         self.sends(TOOL + " <struck-1>: the <struck-1> meter shows twice", "initech")
 
 
+DOCTOR = r"""#!/usr/bin/python3 -I
+import json, sys
+if sys.argv[1:] == ["doctor", "--json"]:
+    print(json.dumps({"schema": "agentik.doctor/1", "ok": True, "checks": [
+        {"name": %r, "status": "fail", "detail": "the meter shows twice", "remedy": None}]}))
+    sys.exit(1)
+sys.exit(2)
+"""
+
+TITLES = [
+    "add a way to mute the meter for one sitting", "show the time left in the status line",
+    "I want the gate to name the job it runs", "let the list show a draft's age and its tool",
+    "turn off the bell when a row ends at night", "the doctor fails on a machine with no git",
+    "keep the last run's log in a file I can read", "an option to send the report to a second repo",
+    "make the check say which test is slow", "the meter shows twice after a resume",
+    "allow a longer title for an issue with a long tool name", "print the plan as a table on the screen",
+    "stop the relay from asking for the same thing twice",
+    "it is not clear what the next step is after a strike", "the status line is wrong on a narrow window",
+    "when I run it on my laptop it hangs at the start", "give each helper its own folder and a name",
+    "warn me before a push to main", "the edit copy has no title line at all",
+    "use the same words in the guide and in the help",
+]
+NAMES = ["Theodore", "Tony", "Isabel", "Andersson", "Alice", "Ontario", "Forrest", "Atlas",
+         "Initech", "Thomas", "Anna", "Ivan", "Oscar", "Toby", "Wilson", "Ingrid", "Aaron",
+         "Mary", "Peter", "Gibbons", "Globex", "Hooli", "Acme", "Umbrella", "Stark",
+         "Wayne", "Ashley", "Irene", "Owen", "Edith"]
+
+
+class Review2Test(Derived):
+    """iw5-title-derived review 2 and the seat's rulings H1 to H4, through `show` and `send`."""
+
+    typed, sends = Review1Test.typed, Review1Test.sends
+
+    def test_f1_a_struck_name_joined_by_a_hyphen_goes_whole(self):
+        self.typed("ask Li Wei about the meter", "Li Wei", "ask Li-Wei now")
+        self.sends(ASKS + "ask <struck-1> now", "li", "wei")
+
+    def test_f1_a_struck_name_with_a_short_first_token_goes_whole(self):
+        self.typed("ask Al Gibbons about the meter", "Al Gibbons", "ask Al-Gibbons now")
+        self.sends(ASKS + "ask <struck-1> now", "al-", "gibbons")
+
+    def test_f1_a_struck_name_of_short_tokens_joined_by_two_spaces_goes_whole(self):
+        self.typed("ask Bob Lee about the meter", "Bob Lee", "ask Bob  Lee now")
+        self.sends(ASKS + "ask <struck-1> now", "bob", "lee")
+
+    def test_f1_a_struck_name_glued_or_dotted_goes_whole(self):
+        self.typed("ask Li Wei about the meter", "Li Wei", "ask LiWei and Li.Wei now")
+        self.sends(ASKS + "ask <struck-1> and <struck-1> now", "li", "wei")
+
+    def check_row(self, name):
+        self.stub("agentik-" + TOOL, DOCTOR % name)
+        with open(os.path.join(self.work, "out.txt"), "w") as fh:
+            fh.write("the meter shows twice\n")
+        self.assertEqual(self.issue("new", TOOL, "--output", "out.txt")[0], 0)
+        self.assertEqual(self.issue("strike", name)[0], 0)
+
+    def test_f3_h4_a_verb_from_a_struck_check_row_keeps_its_placeholder_whole(self):
+        self.check_row("initech")
+        self.sends(TOOL + " <struck-1>: the meter shows twice", "initech")
+
+    def test_f3_h4_a_struck_check_row_with_a_digit_keeps_its_placeholder_whole(self):
+        self.check_row("ini2tech")
+        self.sends(TOOL + " <struck-1>: the meter shows twice", "initech", "ini2tech")
+
+    def test_h1_a_short_struck_word_goes_only_as_a_whole_token(self):
+        self.typed("ask Bob about the meter", "Bob", "ask Bobs team and bobby and BOB now")
+        self.sends(ASKS + "ask Bobs team and bobby and <struck-1> now")
+
+    def test_h1_h2_short_and_ordinary_words_stay_beside_a_struck_name(self):
+        self.assertEqual(self.request(wants="I want a meter in the hall for Peter Gibbons")[0], 0)
+        self.assertEqual(self.issue("strike", "Peter Gibbons")[0], 0)
+        self.sends(ASKS + "I want a meter in the hall for <struck-1>", "peter", "gibbons")
+
+    def test_h2_h3_a_typed_title_keeps_short_words_and_holds_a_hyphened_name(self):
+        self.typed("ask Peter Gibbons about the meter", "Peter Gibbons",
+                   "I ask Peter-Gibbons in a meter and the hall")
+        self.sends(ASKS + "I ask <struck-1> in a meter and the hall", "peter", "gibbons")
+
+
 class UnitTest(unittest.TestCase):
     """form.derived, form.titled and scrub.typed."""
 
     def test_typed_folds_case_and_accents_and_leaves_placeholders(self):
         pairs = [["ünitéch", "<struck-1>"], ["acme", "<struck-2>"]]
         self.assertEqual(scrub.typed("UNITE <struck-1> acmes ACM ok <path-2>", pairs),
-                         "<struck-1> <struck-1> <struck-2> <struck-2> ok <path-2>")
+                         "<struck-1> <struck-1> <struck-2> ACM ok <path-2>")  # H2: no short fragment
         self.assertEqual(scrub.typed("hush initec", []), "hush initec")
 
-    def test_typed_strikes_a_phrase_then_each_long_token_of_it(self):
+    def test_typed_strikes_a_phrase_then_each_of_its_tokens(self):
         pairs = [["Peter Gibbons", "<struck-1>"], ["initech.lab", "<struck-2>"]]
         self.assertEqual(scrub.typed("PETER  gibbons Gibbonses peter at initech.lab, lab", pairs),
-                         "<struck-1>  <struck-1> <struck-1> <struck-1> at <struck-2>, lab")
+                         "<struck-1> <struck-1> <struck-1> at <struck-2>, <struck-2>")
 
-    def test_typed_strikes_long_glued_parts_and_long_suffixes(self):
+    def test_h3_a_phrase_matches_across_any_run_of_non_letters(self):
+        pairs = [["Li Wei", "<struck-1>"]]
+        for sep in ("\t", "-", "'", "’", " ", ".", "_", "/", "  ", "", " - "):
+            with self.subTest(sep=sep):
+                self.assertEqual(scrub.typed("ask Li%sWei now" % sep, pairs), "ask <struck-1> now")
+        self.assertEqual(scrub.typed("ask Li or Wei, Lin, Weird", pairs),
+                         "ask <struck-1> or <struck-1>, Lin, Weird")
+        self.assertEqual(scrub.typed("ask O’Brien and O-Brien", [["O'Brien", "<struck-1>"]]),
+                         "ask <struck-1> and <struck-1>")
+
+    def test_h2_fragments_of_a_word_of_six_letters_or_more(self):
         pairs = [["initech", "<struck-1>"]]
-        self.assertEqual(scrub.typed("xxxinitec initecly nitech tech itech xinit initiative", pairs),
-                         "<struck-1> <struck-1> <struck-1> <struck-1> <struck-1> xinit initiative")
+        self.assertEqual(scrub.typed("xxxinitec initecly nitech itech inite tech init in i fintech", pairs),
+                         "<struck-1> <struck-1> <struck-1> <struck-1> <struck-1> tech init in i fintech")
+        self.assertEqual(scrub.typed("the meter of acmes and acm, a peter", [["Acme", "<struck-1>"],
+                                                                             ["Peter", "<struck-2>"]]),
+                         "the meter of <struck-1> and acm, a <struck-2>")
 
     def test_typed_folds_nfd_and_marks_before_it_splits(self):
-        pairs = [["\u00c5ngstr\u00f6mcorp", "<struck-1>"]]
-        nfd = unicodedata.normalize("NFD", "hush \u00c5ngstr\u00f6mcorp meter")
+        pairs = [["Ångströmcorp", "<struck-1>"]]
+        nfd = unicodedata.normalize("NFD", "hush Ångströmcorp meter")
         self.assertEqual(scrub.typed(nfd, pairs), "hush <struck-1> meter")
-        self.assertEqual(scrub.typed("hush in\u00adit\u200bech", [["initech", "<struck-1>"]]),
+        self.assertEqual(scrub.typed("hush in­it​ech", [["initech", "<struck-1>"]]),
                          "hush <struck-1>")
 
-    def test_typed_holds_a_word_under_four_letters_as_a_whole_token(self):
+    def test_h1_a_word_under_four_letters_goes_only_as_a_whole_token(self):
         self.assertEqual(scrub.typed("ask bobby and Bob or bo", [["bob", "<struck-1>"]]),
                          "ask bobby and <struck-1> or bo")
+        self.assertEqual(scrub.typed("ask Li and Wei, Lia, a", [["Li Wei", "<struck-1>"]]),
+                         "ask <struck-1> and <struck-1>, Lia, a")
+
+    def test_overstrip_takes_no_word_under_four_letters_and_only_h2_parts(self):
+        """Review 2 O1's measure: no ordinary word of three letters or fewer is struck, and each
+        one struck holds its name whole or a part of it by H2."""
+        for name in NAMES:
+            word = scrub._folded(name)
+            k = max(4, len(word) - 2)
+            for title in TITLES:
+                for w in title.split():
+                    if scrub.typed(w, [[name, "<struck-1>"]]) == w:
+                        continue
+                    toks = scrub._TOKEN.findall(scrub._folded(w))
+                    self.assertTrue(any(len(t) >= 4 and (word in t or (len(word) >= 6 and (
+                        word[:k] in t or word[-k:] in t))) for t in toks), (name, w))
 
     def test_derived_reads_the_source_alone(self):
         f = form.request(TOOL, "mute the meter", None, [], None) | {"title": "other"}
