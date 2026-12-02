@@ -14,6 +14,7 @@ network, runs the real `gh` or `claude`, or reads the real home. The names are m
 import json
 import os
 import sys
+import unicodedata
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -195,6 +196,74 @@ class TypedTest(Derived):
         self.send_clean("hush")
 
 
+class Review1Test(Derived):
+    """iw5-title-derived review 1, F1 to F4, through `show` and `send` under the stub: no part of a
+    struck word (whole, a proper prefix or suffix of four letters or more, folded) reaches a title
+    shown or sent, whether typed or derived."""
+
+    def typed(self, wants, word, line):
+        self.assertEqual(self.request(wants=wants)[0], 0)
+        self.assertEqual(self.issue("strike", word)[0], 0)
+        code, screen, out = self.edit(first=ASKS + line)
+        self.assertEqual(code, 0, screen)
+        self.assertTrue(self.meta()["title_typed"])
+
+    def sends(self, want, *gone):
+        code, out, err = self.issue("show")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.split("\n", 1)[0], want)
+        code, screen, out = self.pty_send()
+        self.assertEqual(code, 0, screen)
+        title = self.sent()[0]
+        self.assertEqual(title, want)
+        for part in gone:
+            self.assertNotIn(part, scrub._folded(title))
+
+    def test_g1_a_typed_token_holding_a_long_part_of_a_struck_word_goes(self):
+        self.typed("mute the meter for the initech team", "initech",
+                   "hush xxxinitec and initecly and nitech")
+        self.sends(ASKS + "hush <struck-1> and <struck-1> and <struck-1>", "inite", "itech")
+
+    def test_g2_a_struck_name_of_two_words_goes_whole_and_word_by_word(self):
+        self.typed("ask Peter Gibbons about the meter", "Peter Gibbons", "ask Peter Gibbons now")
+        self.sends(ASKS + "ask <struck-1> now", "peter", "gibbons")
+
+    def test_g2b_a_struck_name_in_another_case_and_its_second_word_alone(self):
+        self.typed("ask Peter Gibbons about the meter", "Peter Gibbons", "ask PETER GIBBONS or Gibbons")
+        self.sends(ASKS + "ask <struck-1> or <struck-1>", "peter", "gibbons")
+
+    def test_g3_a_struck_word_with_a_dot_goes_whole(self):
+        self.typed("mute the meter on initech.lab please", "initech.lab", "mute initech.lab meter")
+        self.sends(ASKS + "mute <struck-1> meter", "initech", ".lab")
+
+    def test_g4b_a_typed_title_written_in_nfd_shows_no_part(self):
+        word = "\u00c5ngstr\u00f6mcorp"
+        self.typed("mute the meter for %s now" % word, word, "hush the meter")
+        self.set_title(ASKS + unicodedata.normalize("NFD", "hush %s meter" % word))
+        code, out, err = self.issue("show")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.split("\n", 1)[0], ASKS + "hush <struck-1> meter")
+        self.assertNotIn("ngstr", scrub._folded(out))
+
+    def test_g5_a_struck_word_an_edit_puts_back_in_wants_stays_out_of_the_title(self):
+        self.assertEqual(self.request(wants="mute the meter for the initech team")[0], 0)
+        self.assertEqual(self.issue("strike", "initech")[0], 0)
+        code, screen, out = self.edit([("<struck-1>", "initech")])
+        self.assertEqual(code, 0, screen)
+        self.assertFalse(self.meta().get("title_typed"))
+        self.sends(ASKS + "mute the meter for the <struck-1> team", "initech")
+
+    def test_p2_a_struck_word_an_edit_puts_back_in_ran_stays_out_of_the_verb(self):
+        code, out, err = self.problem("the initech meter shows twice", "--ran", "agentik %s show" % TOOL,
+                                      "--exit", "1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.issue("strike", "initech")[0], 0)
+        self.assertEqual(self.issue("drop", "checks")[0], 0)
+        code, screen, out = self.edit([("agentik %s show" % TOOL, "agentik %s initech" % TOOL)])
+        self.assertEqual(code, 0, screen)
+        self.sends(TOOL + " <struck-1>: the <struck-1> meter shows twice", "initech")
+
+
 class UnitTest(unittest.TestCase):
     """form.derived, form.titled and scrub.typed."""
 
@@ -203,6 +272,27 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(scrub.typed("UNITE <struck-1> acmes ACM ok <path-2>", pairs),
                          "<struck-1> <struck-1> <struck-2> <struck-2> ok <path-2>")
         self.assertEqual(scrub.typed("hush initec", []), "hush initec")
+
+    def test_typed_strikes_a_phrase_then_each_long_token_of_it(self):
+        pairs = [["Peter Gibbons", "<struck-1>"], ["initech.lab", "<struck-2>"]]
+        self.assertEqual(scrub.typed("PETER  gibbons Gibbonses peter at initech.lab, lab", pairs),
+                         "<struck-1>  <struck-1> <struck-1> <struck-1> at <struck-2>, lab")
+
+    def test_typed_strikes_long_glued_parts_and_long_suffixes(self):
+        pairs = [["initech", "<struck-1>"]]
+        self.assertEqual(scrub.typed("xxxinitec initecly nitech tech itech xinit initiative", pairs),
+                         "<struck-1> <struck-1> <struck-1> <struck-1> <struck-1> xinit initiative")
+
+    def test_typed_folds_nfd_and_marks_before_it_splits(self):
+        pairs = [["\u00c5ngstr\u00f6mcorp", "<struck-1>"]]
+        nfd = unicodedata.normalize("NFD", "hush \u00c5ngstr\u00f6mcorp meter")
+        self.assertEqual(scrub.typed(nfd, pairs), "hush <struck-1> meter")
+        self.assertEqual(scrub.typed("hush in\u00adit\u200bech", [["initech", "<struck-1>"]]),
+                         "hush <struck-1>")
+
+    def test_typed_holds_a_word_under_four_letters_as_a_whole_token(self):
+        self.assertEqual(scrub.typed("ask bobby and Bob or bo", [["bob", "<struck-1>"]]),
+                         "ask bobby and <struck-1> or bo")
 
     def test_derived_reads_the_source_alone(self):
         f = form.request(TOOL, "mute the meter", None, [], None) | {"title": "other"}
