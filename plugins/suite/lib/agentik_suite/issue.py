@@ -207,7 +207,7 @@ def _read(cmd):
             t.line("issue.list.sent", id=d["id"], url=d["url"])
         else:
             t.line("issue.list.unsent", id=d["id"], tool=d["meta"].get("tool") or "",
-                   title=d["meta"].get("title") or "")
+                   title=_listed(d))
     if unsent:
         t.hint("hint.issue.read", _slots(cmd))
     return 0
@@ -447,7 +447,7 @@ def _new(cmd, nouns):
     fields = form.draft(facts, tool, form.title(verb, happened), happened,
                         form.fingerprint(tool, subject))
     fields, went = form.fit(layer.guard(fields))
-    fields = _stamp(fields)  # from the words as they stand (review 1 F2, F3)
+    fields = _stamp(form.titled(fields))  # from the words as they stand (review 1 F2, F3; iw5 R1)
     path, meta, data, counts = _keep_new(root, public, tool, fields, layer)
     said = None
     if o["render"]:
@@ -471,7 +471,8 @@ def _keep_new(root, public, tool, fields, layer):
     counts = _counts(data, layer.written())
     meta = {"schema": "agentik.issue-draft/1", "id": os.path.basename(path), "tool": tool,
             "repo": public["tools"][tool], "fingerprint": fields["fingerprint"],
-            "title": fields["title"], "counts": counts, "unsure": layer.unsure, "fields": fields}
+            "title": fields["title"], "counts": counts, "unsure": layer.unsure, "fields": fields,
+            "struck": []}
     term.keep(os.path.join(path, "issue.md"), data)
     term.keep(os.path.join(path, "draft.json"), (json.dumps(meta, indent=1) + "\n").encode("utf-8"))
     return path, meta, data, counts
@@ -539,6 +540,7 @@ def _new_request(cmd, nouns, root):
     versions = gather.versions(env, public, gather._installed(env), [], other)
     fields, layer = request_fields(m, tool, wants, why, versions, gather.system(env))
     fields, went = form.fit(fields)
+    fields = form.titled(fields)  # iw5-title-derived R1
     path, meta, data, counts = _keep_new(root, public, tool, fields, layer)
     return _done_new(cmd, path, meta, data, counts, layer.unsure, m, went)
 
@@ -662,16 +664,47 @@ def _load(cmd, d, public):
     except form.NotTheForm as e:
         raise _usage(cmd, "not_the_form", "err.issue.form", _show_line(cmd, d), exit_code=1,
                      line=e.line, id=d["id"])
-    _struck(d, fields)
+    _struck(d)
     return data, fields
 
 
-def _struck(d, fields):
-    """The draft's list of struck words, [word, placeholder] pairs kept in draft.json; a draft
-    that kept none (0.7.60) has it rebuilt from its fields at load (iw4-title-strike brief 2)."""
+def _struck(d):
+    """The draft's list of struck words, [word, placeholder] pairs kept in draft.json. A draft
+    that kept none when first read here (0.7.60, or 0.7.61 before its first save) starts an empty
+    one and is `unlisted`: its title is always the one its source gives (iw5-title-derived R2)."""
     if not isinstance(d["meta"].get("struck"), list):
-        d["meta"]["struck"] = form.held(fields)
+        d["meta"]["struck"] = []
+        d["meta"]["unlisted"] = True
     return d["meta"]["struck"]
+
+
+def _own(d):
+    """Whether the draft's title is the one its person typed (R2): draft.json says so, and the
+    draft kept its list from the start."""
+    return bool(d["meta"].get("title_typed")) and not d["meta"].get("unlisted") \
+        and isinstance(d["meta"].get("struck"), list)
+
+
+def _derived(d, fields):
+    """The title the fields' source gives, held to the draft's struck words as a typed one is, so
+    a word an edit put back in the source never reaches it (iw5-title-derived review 1 F2)."""
+    return scrub.typed(form.derived(fields), _struck(d))
+
+
+def _titled(d, fields):
+    """The fields with the title they are shown and sent with (iw5-title-derived R1, R2): the
+    person's, under its mark, else its source's, each held to the struck words."""
+    struck = _struck(d)
+    return form.titled(fields, scrub.typed(fields["title"], struck) if _own(d) else _derived(d, fields))
+
+
+def _listed(d):
+    """The list's title of a draft: the one its saved fields give, else as draft.json holds it."""
+    fields = d["meta"].get("fields")
+    try:
+        return _titled(dict(d, meta=dict(d["meta"])), fields)["title"]
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+        return d["meta"].get("title") or ""
 
 
 def _show_line(cmd, d):
@@ -716,8 +749,8 @@ def _stamp(fields):
 def _save(cmd, d, fields, unsure=None):
     """Every strike, drop, edit and reword saves through here, so the marker's fingerprint is
     the hash of the saved words alone: a struck word is never in it (review 1 F2); and its title
-    holds no struck word of the draft's list, whole or a prefix (iw4-title-strike brief 2)."""
-    fields = _stamp(form.unstruck(fields, d["meta"].get("struck")))
+    is the one its source gives, or the person's held to the struck words (iw5-title-derived)."""
+    fields = _stamp(_titled(d, fields))
     data = form.build(fields)
     term.keep(os.path.join(d["path"], "issue.md"), data)
     meta = dict(d["meta"], fields=fields, title=fields["title"], fingerprint=fields["fingerprint"],
@@ -736,13 +769,11 @@ def _strike(cmd, nouns):
     free = list(form.free(fields))
     joined = "\x00".join(v for _, _, v in free)
     struck, places = scrub.strike(joined, nouns)
-    d["meta"]["struck"] = _struck(d, fields) + _marks(joined, nouns)
+    d["meta"]["struck"] = _struck(d) + _marks(joined, nouns)
     parts = struck.split("\x00")
-    before = fields
     for (key, _line, value), new in zip(free, parts):
         if new != value:
             fields = form.put(fields, key, new)
-    fields = form.retitle(before, fields)  # no prefix of a struck word stays in the title (R1)
     marks = [p for p in dict.fromkeys(scrub.STRUCK.findall(struck)) if "<struck-%s>" % p not in joined]
     t = cmd.t
     if places:
@@ -788,7 +819,7 @@ def _drop(cmd, nouns):
     for noun in nouns:  # a request holds two of the five (R4)
         if noun not in held:
             raise _usage(cmd, "no_section", "err.issue.drop.request", section=noun, sections=", ".join(held))
-    _save(cmd, d, form.retitle(fields, form.drop(fields, *nouns)))
+    _save(cmd, d, form.drop(fields, *nouns))
     if cmd.opts["json"]:
         _json(cmd, d, dropped=list(dict.fromkeys(nouns)))
         return 0
@@ -821,6 +852,8 @@ def _edit(cmd, nouns):
         raise _usage(cmd, "no_editor", "err.issue.edit.none")
     d, public = _target(cmd), _public(cmd)
     data, fields = _load(cmd, d, public)
+    fields = _titled(d, fields)  # the copy shows the title `send` would send (iw5-title-derived R1)
+    data = form.build(fields)
     m = _machine(cmd, public)
     fd, copy = tempfile.mkstemp(dir=d["path"], prefix=".edit-", suffix=".md")
     os.close(fd)
@@ -843,8 +876,11 @@ def _edit(cmd, nouns):
     _held(cmd, (fields, d["meta"].get("fields")), got)
     layer = _Layer(m, [v for _, _, v in form.free(got)])
     got = layer.guard(layer.form(got))
-    if got["title"] == fields["title"]:  # a title the person left is cut again from its field (R1)
-        got = form.retitle(fields, got)
+    if got["title"] != fields["title"]:  # a title line changed by hand is theirs, unless its source gives it (R2)
+        follows = (form.derived(got), form.titled(got, _derived(d, got))["title"])  # as it stands, or held
+        d["meta"]["title_typed"] = got["title"] not in follows and not d["meta"].get("unlisted")
+    if not d["meta"].get("title_typed"):
+        d["meta"].pop("title_typed", None)
     data = _save(cmd, d, got, list(d["meta"].get("unsure") or []) + layer.unsure)
     if cmd.opts["json"]:
         _json(cmd, d, size=len(data), unsure=len(layer.unsure))
@@ -950,20 +986,27 @@ def _refused(cmd, r):
     raise _usage(cmd, r.mid.rsplit(".", 1)[-1], r.mid, exit_code=r.code, **r.values)
 
 
-def _restamped(cmd, d, data, public):
-    """The draft's bytes with the fingerprint of the words they hold and a title with no struck
-    word of the draft's list, saved where either moved, so a draft struck under an older version
-    and sent with no save between hashes no struck word and shows none (iw4-title-strike R4,
-    brief 2); a dry run saves nothing (review 1 O1). Bytes that are not the form are left to
-    send.check to name."""
+def _as_sent(d, data, public):
+    """(the bytes `send` sends of the draft's bytes `data`, their fields): the fingerprint of the
+    words they hold and the title its source gives, or the person's held to the struck words, the
+    stored title read for nothing else (iw4-title-strike R4; iw5-title-derived R1). Bytes that are
+    not the form come back as they are, with no fields, for send.check to name."""
     try:
         fields = form.parse(data, public["tools"])
     except form.NotTheForm:
-        return data
-    new = form.unstruck(fields, _struck(d, fields))
-    if new["title"] == fields["title"] and _stamp(fields)["fingerprint"] == fields["fingerprint"]:
-        return data
-    return form.build(_stamp(new)) if cmd.opts["dry_run"] else _save(cmd, d, new)
+        return data, None
+    fields = _stamp(_titled(d, fields))
+    return form.build(fields), fields
+
+
+def _restamped(cmd, d, data, public):
+    """The bytes `send` sends, saved where they moved, so a draft made or struck under an older
+    version and sent with no save between hashes no struck word and shows the title its source
+    gives (iw5-title-derived R1); a dry run saves nothing (review 1 O1)."""
+    new, fields = _as_sent(d, data, public)
+    if new == data or cmd.opts["dry_run"]:
+        return new
+    return _save(cmd, d, fields)
 
 
 def _send(cmd, nouns):
@@ -1059,6 +1102,7 @@ def _show(cmd, nouns):
     cmd._no_nouns(nouns)
     d = _target(cmd)
     data = _read_file(cmd, os.path.join(d["path"], "issue.md"), d["id"])
+    data = _as_sent(d, data, _public(cmd))[0]  # the title `send` would send (iw5 R1); nothing saved
     text = data.decode("utf-8", "replace")
     if cmd.opts["json"]:
         _json(cmd, d, text=text)

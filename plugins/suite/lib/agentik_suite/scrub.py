@@ -953,3 +953,106 @@ def strike(text, words, start=0):
         s, n = rx.subn(lambda mt: c, s)
         places += n
     return SEALED.sub(lambda mt: seals[ord(mt.group()) - BASE], s), places
+
+
+_TOKEN = re.compile(r"[^\W_]+")
+_GONE = ("Mn", "Mc", "Me", "Cf")  # a mark or an invisible character folds to nothing
+
+
+def _fold(c):
+    """One character as `typed` compares it: compatibility-decomposed, its marks and invisible
+    characters dropped, case-folded."""
+    return "".join(x for x in unicodedata.normalize("NFKD", c)
+                   if unicodedata.category(x) not in _GONE).casefold()
+
+
+def _folded(text):
+    """`text` in no case and with no accent, mark or invisible character, as `typed` compares a
+    token with a struck word."""
+    return "".join(_fold(c) for c in unicodedata.normalize("NFC", text))
+
+
+def _swap(text, find):
+    """`text` with each span `find` gives over its fold, (start, end, sealed placeholder), put in
+    for the characters it came from; a mark or an invisible character the fold dropped goes with
+    the letters before it (iw5-title-derived review 1 F4)."""
+    folded, at = [], [0]
+    for c in text:
+        folded.append(_fold(c))
+        at.append(at[-1] + len(folded[-1]))
+    out, last = [], 0
+    for a, b, c in find("".join(folded)):
+        held = [i for i in range(len(text)) if (at[i] < b and at[i + 1] > a)
+                or (at[i] == at[i + 1] and a < at[i] <= b)]
+        start, end = max(held[0], last), held[-1] + 1
+        if end > start:
+            out += [text[last:start], c]
+            last = end
+    return "".join(out + [text[last:]])
+
+
+def _held(tok, words):
+    """The placeholder of the first struck word `tok`, a folded token, holds, else None
+    (iw5-title-derived H1, H2). A word of three letters or fewer is held only where the token is
+    the word; a longer one where the token equals or contains it; one of six letters or more also
+    where the token holds a proper prefix or suffix of it of at least `max(4, len(word) - 2)`
+    letters, glued to other letters or alone. So no token of three letters or fewer is struck
+    unless it equals a struck word or token whole."""
+    for word, ph in words:
+        n = len(word)
+        if tok == word:
+            return ph
+        if n < 4:
+            continue
+        if word in tok:
+            return ph
+        k = max(4, n - 2)
+        if n >= 6 and (word[:k] in tok or word[n - k:] in tok):
+            return ph
+    return None
+
+
+def typed(text, struck):
+    """A title, typed by the person or derived from its source, held to the draft's list of
+    struck words, its [word, placeholder] pairs (iw5-title-derived R2, review 1 F1 to F4, H1 to
+    H3). The text is NFC-normalized and folded character by character (case, accents, marks and
+    invisible characters) before it is split. A struck word of several tokens (`Peter Gibbons`,
+    `initech.lab`) is struck first as a phrase, its tokens joined by any run of non-letters,
+    non-digits or none; then each token outside a placeholder that `_held` finds a struck word or
+    a token of a struck phrase in becomes its placeholder. An ordinary word that holds one goes
+    too: the cost, cosmetic only."""
+    phrases, words = [], []
+    for i in struck or ():
+        if not (isinstance(i, (list, tuple)) and len(i) == 2 and isinstance(i[0], str)
+                and isinstance(i[1], str) and STRUCK.fullmatch(i[1])):
+            continue
+        word, ph = _folded(i[0]), i[1]
+        parts = _TOKEN.findall(word)
+        if parts == [word]:
+            words.append((word, ph))
+        elif parts:
+            phrases.append((word, parts, ph))
+            words += [(p, ph) for p in parts]
+    if not phrases and not words:
+        return text
+    seals = []
+
+    def seal(value):
+        seals.append(value)
+        return chr(BASE + len(seals) - 1)
+
+    text = SEALED.sub("", unicodedata.normalize("NFC", text))  # no character of the seals' own
+    s = PH.sub(lambda mt: seal(mt.group()), text)
+    for word, parts, ph in sorted(phrases, key=lambda p: -len(p[0])):
+        pat = r"[\W_]*".join(re.escape(p) for p in parts)  # any run of non-letters, or none (H3)
+        rx = re.compile(pat if len(word) >= 4 else r"(?<![^\W_])%s(?![^\W_])" % pat)
+        c = seal(ph)
+        s = _swap(s, lambda folded: [(mt.start(), mt.end(), c) for mt in rx.finditer(folded)])
+
+    def tokens(folded):
+        for mt in _TOKEN.finditer(folded):
+            ph = _held(mt.group(), words)
+            if ph:
+                yield mt.start(), mt.end(), seal(ph)
+    s = _swap(s, tokens)
+    return SEALED.sub(lambda mt: seals[ord(mt.group()) - BASE], s)

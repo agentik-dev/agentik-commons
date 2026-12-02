@@ -674,110 +674,45 @@ def _cut(tool, text):
     return cut or EMPTY
 
 
-def _source(fields):
-    """The field a title is cut from: a request's Wants, a problem's Happened."""
-    return fields.get("wants") if fields.get("kind") == KIND else fields.get("happened")
+def _verb(fields):
+    """The verb `new` puts before a problem's Happened in its title: of a subject `ran:` or
+    `check:` of the tool, its third part; else none."""
+    tool = fields["tool"]
+    seals = {}
+
+    def seal(mt):  # a placeholder in a row's name stays whole where `subject` drops digits (H4)
+        return seals.setdefault(mt.group(), chr(0xE000 + len(seals)))
+    rows = [list(r) for r in fields.get("rows") or []]
+    for r in rows:
+        if len(r) > 2 and isinstance(r[2], str):
+            r[2] = PLACEHOLDER.sub(seal, r[2])
+    said = subject(tool, fields.get("ran"), fields.get("exit"), rows or fields.get("rows"),
+                   {tool: "agentik-" + tool}, happened=fields.get("happened") or "")
+    parts = said.split(":")
+    verb = parts[2] if parts[0] in ("ran", "check") and parts[1] != "other" else ""
+    for ph, c in seals.items():
+        verb = verb.replace(c, ph)
+    return verb
 
 
-def retitle(before, after):
-    """`after`, its title cut again from its source as it stands, when `before`'s title was cut
-    from `before`'s source (after a problem's verb and `: `, where its title holds one) and the
-    source moved; else `after` as it is. A strike, drop or edit thus leaves no prefix of a word it
-    took out in the title (iw4-title-strike R1); a title the person wrote stays theirs."""
-    old, new = _source(before), _source(after)
-    if old == new or before.get("kind") != after.get("kind"):
-        return after
-    have, said = before["title"], _one_line(old or "").strip()
-    verbs = [""]
-    if after.get("kind") != KIND and ": " in have:
-        verbs.append(have[:have.index(": ")])
-    for verb in verbs:
-        if (verb + ": " + said if verb else said).startswith(have):
-            break
-    else:
-        return after
-    if verb:
-        now = after["title"]
-        if ": " not in now:
-            return after
-        verb = now[:now.index(": ")]
-    return put(after, "title", title(verb, new or ""))
+def derived(fields):
+    """The title its source gives, read from no stored title (iw5-title-derived R1): a request's
+    the first line of its Wants; a problem's its Happened after the verb `new` puts there; each
+    cut by `_cut`'s whole-word rule. A strike takes the struck words out of the source, but an
+    edit can put one back: `issue` holds what this gives to the struck words (`scrub.typed`,
+    review 1 F2). A struck word under four letters is held only whole, as `scrub.strike` holds
+    it, so inside a longer word it stands here as it stands in the body (review 1 O1)."""
+    if fields.get("kind") == KIND:
+        return _cut(_asks(fields["tool"]), (fields.get("wants") or "").split("\n", 1)[0])
+    return _cut(fields["tool"], title(_verb(fields), fields.get("happened") or ""))
 
 
-STRUCK = re.compile(r"<struck-[1-9][0-9]*>")
-
-
-def _title_line(fields, text):
-    """The title line's bytes with `text` for the title, its kind's prefix before it."""
-    head = _asks(fields["tool"]) if fields.get("kind") == KIND else fields["tool"]
-    return ("%s %s" % (head, text)).encode("utf-8", "surrogatepass")
-
-
-def _pairs(struck):
-    """The [word, placeholder] pairs of a draft's list of struck words, any other item left out."""
-    return [(w, p) for w, p in (i for i in struck or () if isinstance(i, (list, tuple)) and len(i) == 2)
-            if isinstance(w, str) and w and isinstance(p, str) and STRUCK.fullmatch(p)]
-
-
-def _tail(text, word, inside):
-    """Where a proper prefix of `word`, in any case, ends `text`: from a word's edge, or anywhere
-    with `inside`; None where none does. The longest prefix is the first tried."""
-    for n in range(len(word) - 1, 0, -1):
-        mt = re.search(re.escape(word[:n]) + r"\Z", text, re.I)
-        if mt and (inside or mt.start() == 0 or not re.match(r"\w", text[mt.start() - 1])):
-            return mt.start()
-    return None
-
-
-def unstruck(fields, struck):
-    """`fields` with no struck word in the title, `struck` the draft's [word, placeholder] pairs:
-    a word held whole there is struck as `scrub.strike` finds it (in any case; from four letters
-    inside a longer word), and a title that ends in a proper prefix of one loses that prefix and
-    any `:` before it. A prefix counts from a word's edge, or inside a word where the title line
-    stands within a character of its bound, as a cut on a character's edge leaves it. Every save
-    and `send` pass the title through here, one a person typed too (iw4-title-strike brief 2)."""
-    pairs = _pairs(struck)
-    if not pairs:
-        return fields
-    have = text = fields["title"]
-    for word, ph in sorted(pairs, key=lambda p: -len(p[0])):
-        pat = re.escape(word) if len(word) >= 4 else r"(?<!\w)%s(?!\w)" % re.escape(word)
-        parts = STRUCK.split(text)
-        marks = STRUCK.findall(text)
-        parts = [re.sub(pat, lambda _mt: ph, part, flags=re.I) for part in parts]
-        text = "".join(p + (marks[i] if i < len(marks) else "") for i, p in enumerate(parts))
-    while text:
-        inside = len(_title_line(fields, text)) > TITLE_BYTES - 4
-        ends = [at for at in (_tail(text, w, inside) for w, _ in pairs) if at is not None]
-        if not ends:
-            break
-        text = text[:min(ends)].rstrip().rstrip(":").rstrip()
-    if text == have:
-        return fields
-    return put(fields, "title", text)
-
-
-def held(fields):
-    """[[text, placeholder]]: the list of struck words of a draft that kept none (0.7.60),
-    rebuilt from its fields. A strike there struck the title with the body, so all a title can
-    hold of a struck word is the cut's prefix at its end, where the source (a request's Wants, a
-    problem's Happened) holds the placeholder: the title, after a problem's verb or not, reads as
-    a whole-word tail of the source up to that placeholder, then that text, and its line stands
-    within a character of the bound."""
-    said = _one_line(_source(fields) or "").strip()
-    have = fields["title"]
-    if not STRUCK.search(said) or len(_title_line(fields, have)) <= TITLE_BYTES - 4:
-        return []
-    heads = [have] + ([have[have.index(": ") + 2:]] if ": " in have else [])
-    starts = [0] + [mt.end() for mt in re.finditer(r"\s+", said)]
-    for mt in STRUCK.finditer(said):
-        for head in heads:
-            for s in starts:
-                lit = said[s:mt.start()]
-                rest = head[len(lit):]
-                if s < mt.start() and head.startswith(lit) and rest.strip() and not STRUCK.search(rest):
-                    return [[rest.strip(), mt.group()]]
-    return []
+def titled(fields, text=None):
+    """`fields` with the title they are shown and sent with: `text`, a title the person typed and
+    `scrub.typed` held to the struck words, cut to the bound; else, with `text` None, the one its
+    source gives (iw5-title-derived R1, R2)."""
+    text = derived(fields) if text is None else text
+    return fields if text == fields["title"] else put(fields, "title", text)
 
 
 def draft(facts, tool, title, happened, fingerprint):
