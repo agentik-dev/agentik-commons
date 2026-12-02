@@ -1,4 +1,4 @@
-{tool-0} request: a way to mute the meter line for one sitting at a time
+{tool-0} request: a way to mute the meter line for one sitting at a time,
 
 **Wants:** `a way to mute the meter line for one sitting at a time, from the command line`
 **Why:** `the line repeats every turn and pushes the work off the screen in <struck-1>, so it gets in the way`

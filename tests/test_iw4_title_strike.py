@@ -6,12 +6,15 @@ word inside 72 bytes; a first word longer than the bound is cut on a character's
 that types a title over the bound is cut to it. R4: `send` computes the fingerprint from the bytes
 it sends. Brief 2 (review 1 F1, F2): the draft keeps the words struck from it in draft.json, a
 draft of 0.7.60 has its list rebuilt at load, and every save and `send` take a struck word, whole
-or a prefix that ends the title, out of the title, one a person typed too.
+or a prefix that ends the title, out of the title, one a person typed too. iw5-title-derived
+replaces the patch with the derivation: the title shown and sent is its source's, and one typed
+in an edit is held to the struck words token by token; the tests below whose titles it moves say so.
 
 The verb runs as rp6's tests run it: a temp HOME, a stub `gh` that records its argv and stdin, a
 stub `ps` with no `claude` in it, and the typed word through `pty.fork`. Nothing here reaches the
 network, runs the real `gh` or `claude`, or reads the real home. The names are made up.
 """
+import json
 import os
 import sys
 import unittest
@@ -172,7 +175,7 @@ class StrikeTest(Home):
     def test_r1_a_title_written_by_hand_stays(self):
         wish = split_wish(ASKS)
         self.assertEqual(self.request(wants=wish)[0], 0)
-        self.set_title(ASKS + "mute the meter line")
+        self.assertEqual(self.edit(first=ASKS + "mute the meter line")[0], 0)  # iw5 R2: typed in an edit
         self.assertEqual(self.issue("strike", "initech")[0], 0)
         self.assertEqual(self.title(), ASKS + "mute the meter line")
 
@@ -275,7 +278,9 @@ class ListTest(Home):
         fields["title"] = old_cut(prefix, line)
         self.put_draft(form.build(fields))
         self.assertTrue(self.title().endswith(" initec"), self.title())
-        self.assertNotIn("struck", self.meta())
+        meta = {k: v for k, v in self.meta().items() if k != "struck"}  # iw5: new keeps a list
+        with open(os.path.join(self.draft_dir(), "draft.json"), "w") as fh:
+            json.dump(meta, fh)
 
     def reword(self, text):
         path = os.path.join(self.home, "render.txt")
@@ -314,7 +319,7 @@ class ListTest(Home):
         self.struck_at_060("wants", ASKS, wish)
         code, screen, out = self.edit([("request: mute", "request: hush")])
         self.assertEqual(code, 0, screen)
-        self.assertTrue(self.title().startswith(ASKS + "hush"), self.title())
+        self.assertEqual(self.title(), ASKS + old_cut(ASKS, wish)[:-len(" initec")])  # iw5 R2: no list, no typed title
         self.send_clean()
 
     def test_f2_a_request_reworded_then_struck_sends_no_prefix(self):
@@ -324,9 +329,9 @@ class ListTest(Home):
         code, out, err = self.reword("Wants: please %s\nWhy: the line repeats\n" % wish)
         self.assertEqual(code, 0, err)
         self.assertEqual(self.issue("strike", "initech")[0], 0)
-        self.assertEqual(self.title(), ASKS + "x" * n)
+        self.assertEqual(self.title(), ASKS + "please")  # iw5 R1: the reworded Wants's cut
         self.assertEqual(self.meta()["struck"], [["initech", "<struck-1>"]])
-        self.assertEqual(self.send_clean(), ASKS + "x" * n)
+        self.assertEqual(self.send_clean(), ASKS + "please")
 
     def test_f2_a_problem_reworded_then_struck_sends_no_prefix(self):
         n = BOUND - len(TOOL) - 1 - len("initec")
@@ -335,7 +340,7 @@ class ListTest(Home):
         code, out, err = self.reword("Happened: please %s\nExpected: \n" % line)
         self.assertEqual(code, 0, err)
         self.assertEqual(self.issue("strike", "initech")[0], 0)
-        self.assertEqual(self.title(), "%s %s" % (TOOL, "x" * n))
+        self.assertEqual(self.title(), "%s please" % TOOL)  # iw5 R1: the reworded Happened's cut
         self.send_clean()
 
     def test_a_title_typed_by_hand_obeys_the_list(self):
@@ -343,39 +348,11 @@ class ListTest(Home):
         self.assertEqual(self.issue("strike", "initech")[0], 0)
         code, screen, out = self.edit(first=ASKS + "hush INITECH and its globex initec")
         self.assertEqual(code, 0, screen)
-        self.assertEqual(self.title(), ASKS + "hush <struck-1> and its globex")
+        self.assertEqual(self.title(), ASKS + "hush <struck-1> and its globex <struck-1>")  # iw5 R2
         code, screen, out = self.edit(first=ASKS + "hush the in")
         self.assertEqual(code, 0, screen)
-        self.assertEqual(self.title(), ASKS + "hush the")
+        self.assertEqual(self.title(), ASKS + "hush the <struck-1>")  # iw5 R2: the cost
 
-
-class UnstruckTest(unittest.TestCase):
-    """Brief 2: form.unstruck and form.held."""
-
-    def fields(self, title, wants="w"):
-        return form.request(TOOL, wants, None, [], None) | {"title": title}
-
-    def test_a_list_of_none_moves_nothing(self):
-        f = self.fields("hush initec")
-        self.assertIs(form.unstruck(f, []), f)
-        self.assertIs(form.unstruck(f, [["initech"], 3, ["", "<struck-1>"]]), f)
-
-    def test_a_prefix_inside_a_word_counts_only_at_the_bound(self):
-        pair = [["initech", "<struck-1>"]]
-        self.assertEqual(form.unstruck(self.fields("the xinitec"), pair)["title"], "the xinitec")
-        long = "x" * (BOUND - len(ASKS) - len("initec")) + "initec"
-        self.assertEqual(form.unstruck(self.fields(long), pair)["title"], long[:-len("initec")])
-
-    def test_a_title_struck_whole_to_nothing_reads_empty(self):
-        f = form.unstruck(self.fields("initec"), [["initech", "<struck-1>"]])
-        self.assertEqual(f["title"], form.EMPTY)
-
-    def test_held_reads_a_060_title_and_no_other(self):
-        wish = split_wish(ASKS).replace("initech", "<struck-1>")
-        f = self.fields(old_cut(ASKS, split_wish(ASKS)), wish)
-        self.assertEqual(form.held(f), [["initec", "<struck-1>"]])
-        self.assertEqual(form.held(self.fields("mute the meter", wish)), [])
-        self.assertEqual(form.held(self.fields(f["title"], split_wish(ASKS))), [])
 
 
 if __name__ == "__main__":

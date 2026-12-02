@@ -953,3 +953,37 @@ def strike(text, words, start=0):
         s, n = rx.subn(lambda mt: c, s)
         places += n
     return SEALED.sub(lambda mt: seals[ord(mt.group()) - BASE], s), places
+
+
+_TOKEN = re.compile(r"[^\W_]+")
+
+
+def _folded(text):
+    """`text` in no case and with no accent, as `typed` compares a token with a struck word."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+
+
+def typed(text, struck):
+    """A title the person typed, held to the draft's list of struck words, its [word,
+    placeholder] pairs (iw5-title-derived R2): each token, a run of letters and digits outside a
+    placeholder, that equals, contains or is a proper prefix of a struck word, case- and
+    accent-folded, becomes that word's placeholder, the first of the list it meets. An ordinary
+    word that is a prefix of a struck one goes too: the cost, cosmetic only."""
+    pairs = [(_folded(i[0]), i[1]) for i in struck or ()
+             if isinstance(i, (list, tuple)) and len(i) == 2 and isinstance(i[0], str) and i[0]
+             and isinstance(i[1], str) and STRUCK.fullmatch(i[1])]
+    if not pairs:
+        return text
+
+    def one(mt):
+        tok = _folded(mt.group())
+        for word, ph in pairs:
+            if word in tok or word.startswith(tok):
+                return ph
+        return mt.group()
+
+    out, at = [], 0
+    for mt in PH.finditer(text):
+        out += [_TOKEN.sub(one, text[at:mt.start()]), mt.group()]
+        at = mt.end()
+    return "".join(out + [_TOKEN.sub(one, text[at:])])

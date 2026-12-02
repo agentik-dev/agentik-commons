@@ -22,7 +22,7 @@ from test_rp6_issue import PUBLIC, TOOL  # noqa: E402
 from test_iw4_title_strike import ASKS, BOUND, Home, old_cut, split_wish  # noqa: E402
 
 sys.path.insert(0, str(LIB))
-from agentik_suite import form  # noqa: E402
+from agentik_suite import form, scrub  # noqa: E402
 
 LISTED = ("struck", "title_typed", "unlisted")  # what draft.json keeps that 0.7.60 did not
 
@@ -168,9 +168,9 @@ class TypedTest(Derived):
     def test_a_typed_title_is_held_to_the_list_token_by_token(self):
         self.assertEqual(self.request(wants="mute the meter for the initech team")[0], 0)
         self.assertEqual(self.issue("strike", "initech")[0], 0)
-        code, screen, out = self.edit(first=ASKS + "hush INITECH, initechcorp and its globex Inité in")
+        code, screen, out = self.edit(first=ASKS + "hush INITECH, initechcorp, its Inité in")
         self.assertEqual(code, 0, screen)
-        want = ASKS + "hush <struck-1>, <struck-1> and its globex <struck-1> <struck-1>"
+        want = ASKS + "hush <struck-1>, <struck-1>, its <struck-1> <struck-1>"
         self.assertEqual(self.title(), want)  # `in`, a prefix of the struck word: the cost
         code, screen, out = self.pty_send()
         self.assertEqual(code, 0, screen)
@@ -196,20 +196,19 @@ class TypedTest(Derived):
 
 
 class UnitTest(unittest.TestCase):
-    """form.derived and form.typed."""
+    """form.derived, form.titled and scrub.typed."""
 
     def test_typed_folds_case_and_accents_and_leaves_placeholders(self):
         pairs = [["ünitéch", "<struck-1>"], ["acme", "<struck-2>"]]
-        self.assertEqual(form.typed("UNITE <struck-1> acmes ACM ok", pairs),
-                         "<struck-1> <struck-1> <struck-2> <struck-2> ok")
-        self.assertEqual(form.typed("hush initec", []), "hush initec")
+        self.assertEqual(scrub.typed("UNITE <struck-1> acmes ACM ok <path-2>", pairs),
+                         "<struck-1> <struck-1> <struck-2> <struck-2> ok <path-2>")
+        self.assertEqual(scrub.typed("hush initec", []), "hush initec")
 
     def test_derived_reads_the_source_alone(self):
         f = form.request(TOOL, "mute the meter", None, [], None) | {"title": "other"}
         self.assertEqual(form.derived(f), "mute the meter")
         self.assertEqual(form.titled(f)["title"], "mute the meter")
-        self.assertEqual(form.titled(f, [], True)["title"], "other")
-        self.assertEqual(form.titled(f, None, True)["title"], "mute the meter")
+        self.assertEqual(form.titled(f, "other")["title"], "other")
 
 
 if __name__ == "__main__":
