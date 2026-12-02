@@ -685,10 +685,17 @@ def _own(d):
         and isinstance(d["meta"].get("struck"), list)
 
 
+def _derived(d, fields):
+    """The title the fields' source gives, held to the draft's struck words as a typed one is, so
+    a word an edit put back in the source never reaches it (iw5-title-derived review 1 F2)."""
+    return scrub.typed(form.derived(fields), _struck(d))
+
+
 def _titled(d, fields):
-    """The fields with the title they are shown and sent with (iw5-title-derived R1, R2)."""
+    """The fields with the title they are shown and sent with (iw5-title-derived R1, R2): the
+    person's, under its mark, else its source's, each held to the struck words."""
     struck = _struck(d)
-    return form.titled(fields, scrub.typed(fields["title"], struck) if _own(d) else None)
+    return form.titled(fields, scrub.typed(fields["title"], struck) if _own(d) else _derived(d, fields))
 
 
 def _listed(d):
@@ -870,7 +877,8 @@ def _edit(cmd, nouns):
     layer = _Layer(m, [v for _, _, v in form.free(got)])
     got = layer.guard(layer.form(got))
     if got["title"] != fields["title"]:  # a title line changed by hand is theirs, unless its source gives it (R2)
-        d["meta"]["title_typed"] = got["title"] != form.derived(got) and not d["meta"].get("unlisted")
+        follows = (form.derived(got), form.titled(got, _derived(d, got))["title"])  # as it stands, or held
+        d["meta"]["title_typed"] = got["title"] not in follows and not d["meta"].get("unlisted")
     if not d["meta"].get("title_typed"):
         d["meta"].pop("title_typed", None)
     data = _save(cmd, d, got, list(d["meta"].get("unsure") or []) + layer.unsure)

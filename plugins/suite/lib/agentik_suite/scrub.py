@@ -956,34 +956,100 @@ def strike(text, words, start=0):
 
 
 _TOKEN = re.compile(r"[^\W_]+")
+_GONE = ("Mn", "Mc", "Me", "Cf")  # a mark or an invisible character folds to nothing
+
+
+def _fold(c):
+    """One character as `typed` compares it: compatibility-decomposed, its marks and invisible
+    characters dropped, case-folded."""
+    return "".join(x for x in unicodedata.normalize("NFKD", c)
+                   if unicodedata.category(x) not in _GONE).casefold()
 
 
 def _folded(text):
-    """`text` in no case and with no accent, as `typed` compares a token with a struck word."""
-    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+    """`text` in no case and with no accent, mark or invisible character, as `typed` compares a
+    token with a struck word."""
+    return "".join(_fold(c) for c in unicodedata.normalize("NFC", text))
+
+
+def _swap(text, find):
+    """`text` with each span `find` gives over its fold, (start, end, sealed placeholder), put in
+    for the characters it came from; a mark or an invisible character the fold dropped goes with
+    the letters before it (iw5-title-derived review 1 F4)."""
+    folded, at = [], [0]
+    for c in text:
+        folded.append(_fold(c))
+        at.append(at[-1] + len(folded[-1]))
+    out, last = [], 0
+    for a, b, c in find("".join(folded)):
+        held = [i for i in range(len(text)) if (at[i] < b and at[i + 1] > a)
+                or (at[i] == at[i + 1] and a < at[i] <= b)]
+        start, end = max(held[0], last), held[-1] + 1
+        if end > start:
+            out += [text[last:start], c]
+            last = end
+    return "".join(out + [text[last:]])
+
+
+def _held(tok, words):
+    """The placeholder of the first struck word `tok`, a folded token, holds a part of, else
+    None. A word under four letters is held only where the token is the word, as `strike` holds
+    it; a longer one where the token equals or contains it, is a proper prefix of it, is a proper
+    suffix of four letters or more, or holds a proper prefix or suffix of it of at least
+    `max(4, len(word) - 2)` letters glued to other letters (review 1 F3)."""
+    for word, ph in words:
+        n = len(word)
+        if tok == word:
+            return ph
+        if n < 4:
+            continue
+        k = max(4, n - 2)
+        if word in tok or word.startswith(tok) or (len(tok) >= 4 and word.endswith(tok)) \
+                or (k < n and (word[:k] in tok or word[n - k:] in tok)):
+            return ph
+    return None
 
 
 def typed(text, struck):
-    """A title the person typed, held to the draft's list of struck words, its [word,
-    placeholder] pairs (iw5-title-derived R2): each token, a run of letters and digits outside a
-    placeholder, that equals, contains or is a proper prefix of a struck word, case- and
-    accent-folded, becomes that word's placeholder, the first of the list it meets. An ordinary
-    word that is a prefix of a struck one goes too: the cost, cosmetic only."""
-    pairs = [(_folded(i[0]), i[1]) for i in struck or ()
-             if isinstance(i, (list, tuple)) and len(i) == 2 and isinstance(i[0], str) and i[0]
-             and isinstance(i[1], str) and STRUCK.fullmatch(i[1])]
-    if not pairs:
+    """A title, typed by the person or derived from its source, held to the draft's list of
+    struck words, its [word, placeholder] pairs (iw5-title-derived R2, review 1 F1 to F4). The
+    text is NFC-normalized; a struck word of several tokens (`Peter Gibbons`, `initech.lab`) is
+    struck first as a phrase, case-, accent- and mark-folded; then each token, a run of letters
+    and digits outside a placeholder, folded before it is split, that `_held` finds a part of a
+    struck word in becomes that word's placeholder. Each token of four letters or more of a
+    phrase counts as a struck word of its own. An ordinary word that holds such a part goes too:
+    the cost, cosmetic only."""
+    phrases, words = [], []
+    for i in struck or ():
+        if not (isinstance(i, (list, tuple)) and len(i) == 2 and isinstance(i[0], str)
+                and isinstance(i[1], str) and STRUCK.fullmatch(i[1])):
+            continue
+        word, ph = _folded(i[0]), i[1]
+        parts = _TOKEN.findall(word)
+        if parts == [word]:
+            words.append((word, ph))
+        elif word:
+            phrases.append((word, ph))
+            words += [(p, ph) for p in parts if len(p) >= 4]
+    if not phrases and not words:
         return text
+    seals = []
 
-    def one(mt):
-        tok = _folded(mt.group())
-        for word, ph in pairs:
-            if word in tok or word.startswith(tok):
-                return ph
-        return mt.group()
+    def seal(value):
+        seals.append(value)
+        return chr(BASE + len(seals) - 1)
 
-    out, at = [], 0
-    for mt in PH.finditer(text):
-        out += [_TOKEN.sub(one, text[at:mt.start()]), mt.group()]
-        at = mt.end()
-    return "".join(out + [_TOKEN.sub(one, text[at:])])
+    text = SEALED.sub("", unicodedata.normalize("NFC", text))  # no character of the seals' own
+    s = PH.sub(lambda mt: seal(mt.group()), text)
+    for word, ph in sorted(phrases, key=lambda p: -len(p[0])):
+        rx = re.compile(re.escape(word) if len(word) >= 4 else r"(?<!\w)%s(?!\w)" % re.escape(word))
+        c = seal(ph)
+        s = _swap(s, lambda folded: [(mt.start(), mt.end(), c) for mt in rx.finditer(folded)])
+
+    def tokens(folded):
+        for mt in _TOKEN.finditer(folded):
+            ph = _held(mt.group(), words)
+            if ph:
+                yield mt.start(), mt.end(), seal(ph)
+    s = _swap(s, tokens)
+    return SEALED.sub(lambda mt: seals[ord(mt.group()) - BASE], s)

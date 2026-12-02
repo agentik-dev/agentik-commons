@@ -687,8 +687,10 @@ def _verb(fields):
 def derived(fields):
     """The title its source gives, read from no stored title (iw5-title-derived R1): a request's
     the first line of its Wants; a problem's its Happened after the verb `new` puts there; each
-    cut by `_cut`'s whole-word rule. A strike already took every struck word out of the source,
-    so no part of one can stand here."""
+    cut by `_cut`'s whole-word rule. A strike takes the struck words out of the source, but an
+    edit can put one back: `issue` holds what this gives to the struck words (`scrub.typed`,
+    review 1 F2). A struck word under four letters is held only whole, as `scrub.strike` holds
+    it, so inside a longer word it stands here as it stands in the body (review 1 O1)."""
     if fields.get("kind") == KIND:
         return _cut(_asks(fields["tool"]), (fields.get("wants") or "").split("\n", 1)[0])
     return _cut(fields["tool"], title(_verb(fields), fields.get("happened") or ""))
