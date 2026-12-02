@@ -292,7 +292,7 @@ NAMES = ["Theodore", "Tony", "Isabel", "Andersson", "Alice", "Ontario", "Forrest
          "Wayne", "Ashley", "Irene", "Owen", "Edith"]
 
 
-class Review2Test(Derived):
+class Review2HardenTest(Derived):
     """iw5-title-derived review 2 and the seat's rulings H1 to H4, through `show` and `send`."""
 
     typed, sends = Review1Test.typed, Review1Test.sends

@@ -678,10 +678,21 @@ def _verb(fields):
     """The verb `new` puts before a problem's Happened in its title: of a subject `ran:` or
     `check:` of the tool, its third part; else none."""
     tool = fields["tool"]
-    said = subject(tool, fields.get("ran"), fields.get("exit"), fields.get("rows"),
+    seals = {}
+
+    def seal(mt):  # a placeholder in a row's name stays whole where `subject` drops digits (H4)
+        return seals.setdefault(mt.group(), chr(0xE000 + len(seals)))
+    rows = [list(r) for r in fields.get("rows") or []]
+    for r in rows:
+        if len(r) > 2 and isinstance(r[2], str):
+            r[2] = PLACEHOLDER.sub(seal, r[2])
+    said = subject(tool, fields.get("ran"), fields.get("exit"), rows or fields.get("rows"),
                    {tool: "agentik-" + tool}, happened=fields.get("happened") or "")
     parts = said.split(":")
-    return parts[2] if parts[0] in ("ran", "check") and parts[1] != "other" else ""
+    verb = parts[2] if parts[0] in ("ran", "check") and parts[1] != "other" else ""
+    for ph, c in seals.items():
+        verb = verb.replace(c, ph)
+    return verb
 
 
 def derived(fields):

@@ -992,33 +992,35 @@ def _swap(text, find):
 
 
 def _held(tok, words):
-    """The placeholder of the first struck word `tok`, a folded token, holds a part of, else
-    None. A word under four letters is held only where the token is the word, as `strike` holds
-    it; a longer one where the token equals or contains it, is a proper prefix of it, is a proper
-    suffix of four letters or more, or holds a proper prefix or suffix of it of at least
-    `max(4, len(word) - 2)` letters glued to other letters (review 1 F3)."""
+    """The placeholder of the first struck word `tok`, a folded token, holds, else None
+    (iw5-title-derived H1, H2). A word of three letters or fewer is held only where the token is
+    the word; a longer one where the token equals or contains it; one of six letters or more also
+    where the token holds a proper prefix or suffix of it of at least `max(4, len(word) - 2)`
+    letters, glued to other letters or alone. So no token of three letters or fewer is struck
+    unless it equals a struck word or token whole."""
     for word, ph in words:
         n = len(word)
         if tok == word:
             return ph
         if n < 4:
             continue
+        if word in tok:
+            return ph
         k = max(4, n - 2)
-        if word in tok or word.startswith(tok) or (len(tok) >= 4 and word.endswith(tok)) \
-                or (k < n and (word[:k] in tok or word[n - k:] in tok)):
+        if n >= 6 and (word[:k] in tok or word[n - k:] in tok):
             return ph
     return None
 
 
 def typed(text, struck):
     """A title, typed by the person or derived from its source, held to the draft's list of
-    struck words, its [word, placeholder] pairs (iw5-title-derived R2, review 1 F1 to F4). The
-    text is NFC-normalized; a struck word of several tokens (`Peter Gibbons`, `initech.lab`) is
-    struck first as a phrase, case-, accent- and mark-folded; then each token, a run of letters
-    and digits outside a placeholder, folded before it is split, that `_held` finds a part of a
-    struck word in becomes that word's placeholder. Each token of four letters or more of a
-    phrase counts as a struck word of its own. An ordinary word that holds such a part goes too:
-    the cost, cosmetic only."""
+    struck words, its [word, placeholder] pairs (iw5-title-derived R2, review 1 F1 to F4, H1 to
+    H3). The text is NFC-normalized and folded character by character (case, accents, marks and
+    invisible characters) before it is split. A struck word of several tokens (`Peter Gibbons`,
+    `initech.lab`) is struck first as a phrase, its tokens joined by any run of non-letters,
+    non-digits or none; then each token outside a placeholder that `_held` finds a struck word or
+    a token of a struck phrase in becomes its placeholder. An ordinary word that holds one goes
+    too: the cost, cosmetic only."""
     phrases, words = [], []
     for i in struck or ():
         if not (isinstance(i, (list, tuple)) and len(i) == 2 and isinstance(i[0], str)
@@ -1028,9 +1030,9 @@ def typed(text, struck):
         parts = _TOKEN.findall(word)
         if parts == [word]:
             words.append((word, ph))
-        elif word:
-            phrases.append((word, ph))
-            words += [(p, ph) for p in parts if len(p) >= 4]
+        elif parts:
+            phrases.append((word, parts, ph))
+            words += [(p, ph) for p in parts]
     if not phrases and not words:
         return text
     seals = []
@@ -1041,8 +1043,9 @@ def typed(text, struck):
 
     text = SEALED.sub("", unicodedata.normalize("NFC", text))  # no character of the seals' own
     s = PH.sub(lambda mt: seal(mt.group()), text)
-    for word, ph in sorted(phrases, key=lambda p: -len(p[0])):
-        rx = re.compile(re.escape(word) if len(word) >= 4 else r"(?<!\w)%s(?!\w)" % re.escape(word))
+    for word, parts, ph in sorted(phrases, key=lambda p: -len(p[0])):
+        pat = r"[\W_]*".join(re.escape(p) for p in parts)  # any run of non-letters, or none (H3)
+        rx = re.compile(pat if len(word) >= 4 else r"(?<![^\W_])%s(?![^\W_])" % pat)
         c = seal(ph)
         s = _swap(s, lambda folded: [(mt.start(), mt.end(), c) for mt in rx.finditer(folded)])
 

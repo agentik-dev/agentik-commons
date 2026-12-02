@@ -351,7 +351,7 @@ class ListTest(Home):
         self.assertEqual(self.title(), ASKS + "hush <struck-1> and its globex <struck-1>")  # iw5 R2
         code, screen, out = self.edit(first=ASKS + "hush the in")
         self.assertEqual(code, 0, screen)
-        self.assertEqual(self.title(), ASKS + "hush the <struck-1>")  # iw5 R2: the cost
+        self.assertEqual(self.title(), ASKS + "hush the in")  # iw5 H2: two letters of the word stay
 
 
 
