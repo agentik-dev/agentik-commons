@@ -274,9 +274,13 @@ def _full(cmd, nouns, now, text):
         return 0
     from . import status_screen
     slots = cmd.slots()
+    # review 1 F1 of ux5-status-rows: a watcher declared without `match` or `start` is left out
+    # of the object's list, yet it is declared, so its part is drawn; a Fault is the read's own
+    _, found, unchecked = declared(cmd.env)
+    named = bool(found or unchecked)
 
     def on_part(name, obj):
-        status_screen.part(t, obj, name, slots, cmd.opts["status_all"])
+        status_screen.part(t, obj, name, slots, cmd.opts["status_all"] or name == "watchers" and named)
         t.flush()
         if t.out.gone:  # the reader closed the pipe: raised here, run_all ends every read
             raise BrokenPipeError("stdout closed")

@@ -2,7 +2,8 @@
 
 R1: the rows part orders live rows by state (running, reviewed, built, ready, then any other state
 not pushed) and folds pushed rows into one count line. R2: a part with nothing declared (no
-watchers, no hq among the checkouts) prints no line unless `--all`. R3: the README's count of parts
+watchers, no hq among the checkouts) prints no line unless `--all`; a watcher declared but not
+checked still draws its part (review 1 F1). R3: the README's count of parts
 is what `status --all` prints, and its no-clone install sentence names `agentik setup`.
 
 The homes are su6's RowsHome and su2's ReadHome, under temp folders; made-up names only.
@@ -98,6 +99,12 @@ class FreshTest(ReadHome):
         lines = self.screen("--all")
         self.assertIn("none declared", " ".join(part_lines(lines, "watchers")), lines)
         self.assertIn("no hq", " ".join(part_lines(lines, "rows")), lines)
+
+    def test_f1_unchecked_watcher_draws_its_part(self):
+        """Review 1 F1: a watcher declared with no `start` is declared, so its part is drawn."""
+        self.write(self.user, "watchers:\n  nightly:\n    match: acme-watch\n")
+        lines = self.screen()
+        self.assertTrue(part_lines(lines, "watchers"), lines)
 
     def test_r2_all_draws_every_part(self):
         """R3's count: the parts `--all` draws are status_screen.PARTS, in order."""
