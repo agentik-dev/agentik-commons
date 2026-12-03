@@ -1,6 +1,6 @@
 {
   "name": "suite",
   "version": "0.7.62",
-  "description": "The suite in one install: the default set, session, decisions and agents, which Claude Code installs and enables with it, and the command that manages it.",
+  "description": "Installs session, decisions and agents in one step, as dependencies Claude Code installs and enables with it, and adds the agentik-suite command that manages them.",
   "dependencies": ["session", "decisions", "agents"]
 }
