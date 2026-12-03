@@ -438,14 +438,14 @@ class DescriptionTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def local(self):
+    def check_local(self):
         path = os.path.join(self.tmp.name, "m.json")
         Path(path).write_text(json.dumps(dict(self.data, plugins=self.five)))
         return check("--local", path)
 
     def test_r1_matching_checkouts_pass(self):
         plant_all(self.code, self.five)
-        code, out, err = self.local()
+        code, out, err = self.check_local()
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith(", 5 plugins, valid\n"), out)
 
@@ -453,7 +453,7 @@ class DescriptionTest(unittest.TestCase):
         plant_all(self.code, self.five)
         at = [p["name"] for p in self.five].index("relay")
         manifest = plant(self.code, "relay", "Resume a stopped run with /relay:resume")
-        code, out, err = self.local()
+        code, out, err = self.check_local()
         self.assertEqual((code, out), (1, ""))
         lines = err.splitlines()
         self.assertEqual(len(lines), 3, err)
@@ -465,14 +465,14 @@ class DescriptionTest(unittest.TestCase):
         self.assertTrue(lines[2].endswith(
             "%s: %s" % (manifest, json.dumps("Resume a stopped run with /relay:resume"))), err)
         plant(self.code, "relay", None)  # no description at all is a drift too
-        code, _, err = self.local()
+        code, _, err = self.check_local()
         self.assertEqual(code, 1)
         self.assertTrue(err.splitlines()[2].endswith(": (none)"), err)
 
     def test_r1_a_missing_checkout_fails_with_its_own_line(self):
         plant_all(self.code, [p for p in self.five if p["name"] != "agents"])
         at = [p["name"] for p in self.five].index("agents")
-        code, out, err = self.local()
+        code, out, err = self.check_local()
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(len(err.splitlines()), 1, err)
         self.assertIn("plugins[%d] (agents): no checkout at %s"
@@ -483,12 +483,12 @@ class DescriptionTest(unittest.TestCase):
         manifest = Path(self.code, "agentik-session", "plugin", ".claude-plugin", "plugin.json")
         for text, said in (("{", "is not JSON"), ("[]", "is not an object")):
             manifest.write_text(text)
-            code, out, err = self.local()
+            code, out, err = self.check_local()
             self.assertEqual((code, out), (1, ""), text)
             self.assertEqual(len(err.splitlines()), 1, err)
             self.assertIn("plugins[0] (session): %s %s" % (manifest, said), err)
         manifest.unlink()
-        code, out, err = self.local()
+        code, out, err = self.check_local()
         self.assertEqual(len(err.splitlines()), 1, err)
         self.assertIn("plugins[0] (session): cannot read %s" % manifest, err)
 
