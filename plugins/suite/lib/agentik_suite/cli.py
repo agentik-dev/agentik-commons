@@ -4,8 +4,8 @@ Verbs: help (-h, --help; bare, a first screen of ten lines: row sc5), version (-
 otherwise applies the plan's steps 2 to 5, a command at a time (apply.py), update, which brings
 every installed tool and its command current in one call, held while a run is live (update.py),
 config, every tool's
-settings drilled down to one, describe, the suite's own answer to that read, status, five parts
-on one screen (watchers, sessions, gate, backlog, runs; status_read.py reads them at once and
+settings drilled down to one, describe, the suite's own answer to that read, status, seven parts
+on one screen (watchers, sessions, gate, backlog, runs, rows, owner; status_read.py reads them at once and
 status_screen.py draws each as it is read), the object alone with --json, and with --check only
 the declared watchers (status.py), install-cli, which places this command and the agentik door
 under a prefix's bin (install.py), doctor, the machine checked in one read (doctor.py), inbox,
@@ -15,7 +15,7 @@ suite's child, then a line sent to that checkout's sitting (inbox.py), and compl
 at each Tab (completion.py).
 Every verb takes --json, -q/--quiet, --no-color and -h/--help; setup, update and install-cli, the
 verbs that write, also take --dry-run and -y/--yes; config takes --changed and --user-files; doctor takes
---all; status takes paths to cover, --check, and the test hooks --ps FILE and --now ISO;
+--all; status takes paths to cover, --check, --all, and the test hooks --ps FILE and --now ISO;
 install-cli takes --prefix DIR; issue takes --check, --web, --not-a-duplicate and --request, and --ran,
 --exit, --output, --expected, --wants, --why, --as and --draft, each with a value; init takes --kind KIND; inbox takes paths,
 numbers and --check, and `inbox answer` takes --pick LABEL or --say TEXT, each with a value under
@@ -56,6 +56,9 @@ WRITE_FLAGS = (("--dry-run", None, "dry_run"), ("--yes", "-y", "yes"))
 CONFIG_FLAGS = (("--changed", None, "changed"), ("--user-files", None, "user_files"),
                 ("--all", None, "config_all"), ("--pick", None, "config_pick"))  # its key glossed as config's (sc14)
 STATUS_FLAGS = (("--check", None, "check"),)
+# status's --all, a key of its own so doctor's keeps its gloss: every part, those nothing set up
+# too (row ux5-status-rows R2); STATUS_FLAGS stays inbox's as well
+STATUS_ALL_FLAGS = (("--all", None, "status_all"),)
 DOCTOR_FLAGS = (("--all", None, "all"),)
 # remove's --all, a key of its own so doctor's keeps its gloss (row ak4-remove R1); the parse sets
 # both keys, ALL_FLAGS keeps doctor's, and a verb's flags are checked by the flag's spelling
@@ -77,7 +80,7 @@ VERB_FLAGS = {verb: WRITE_FLAGS for verb in WRITES}
 VERB_FLAGS["setup"] = WRITE_FLAGS + PICK_FLAGS
 VERB_FLAGS["install-cli"] = WRITE_FLAGS + INSTALL_FLAGS
 VERB_FLAGS["config"] = CONFIG_FLAGS
-VERB_FLAGS["status"] = STATUS_FLAGS
+VERB_FLAGS["status"] = STATUS_FLAGS + STATUS_ALL_FLAGS
 VERB_FLAGS["inbox"] = STATUS_FLAGS
 VERB_FLAGS["doctor"] = DOCTOR_FLAGS
 VERB_FLAGS["remove"] = WRITE_FLAGS + REMOVE_FLAGS
@@ -221,7 +224,7 @@ def _parse(argv):
                 opts["pick"] = True
             elif bad is None or i < bad_at:
                 bad, bad_at = flag, i
-    opts["remove_all"] = opts["config_all"] = opts["issues_all"] = opts["all"]
+    opts["remove_all"] = opts["config_all"] = opts["issues_all"] = opts["status_all"] = opts["all"]
     opts["config_pick"] = opts["pick"]  # config's --pick, setup's key and gloss kept (row sc14-config-pick R1)
     return opts, words, bad, at, bad_at
 
@@ -237,7 +240,7 @@ def _flag_fault(opts, words, verb):
     elif opts["pick_label"] is not None or opts["say"] is not None:
         return "--pick" if opts["pick_label"] is not None else "--say"
     for long, short, key in (WRITE_FLAGS + CONFIG_FLAGS + STATUS_FLAGS + DOCTOR_FLAGS + REMOVE_FLAGS + ISSUE_FLAGS
-                             + INSTALL_FLAGS + PICK_FLAGS):
+                             + STATUS_ALL_FLAGS + INSTALL_FLAGS + PICK_FLAGS):
         if opts[key] and long not in takes:
             return long
     for flag, (key, owner) in VALUE_FLAGS.items():

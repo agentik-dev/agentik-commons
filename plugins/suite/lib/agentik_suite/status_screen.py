@@ -21,6 +21,10 @@ GAVE_NOTHING = ("timed out", "unreadable", "changed")
 CAP = 5  # rows under a part's first, before `and {n} more`
 HELPER_ORDER = ("busy", "quiet", "done")
 DIM = "hint"
+# a live row's states first, in this order: the states the rows read gives (its
+# rows.py, word and judged), the one furthest from done first (ux5-status-rows R1, amended)
+LIVE_ORDER = ("building", "to fix", "built", "reviewed", "ready")
+LANDED = ("pushed",)  # a row's state folded into the one count line (row ux5-status-rows R1)
 SU6 = ("rows", "owner")  # the two parts an object of su2's shape does not hold
 
 
@@ -336,14 +340,31 @@ def _runs(t, obj, part, hand, sources, slots):
     return rows
 
 
+def _live_order(r):
+    """A live row's place (row ux5-status-rows R1, amended): building, to fix, built, reviewed,
+    ready, then the rest in the read's order."""
+    state = r.get("state")
+    return LIVE_ORDER.index(state) if state in LIVE_ORDER else len(LIVE_ORDER)
+
+
 def _rows(t, obj, part, hand, sources, slots):
     """One line a row in flight: its name, level, word, next step and the gate's newest result
-    for its worktree; a closed row is not drawn."""
-    found = []
+    for its worktree, ordered by its state; a closed row is not drawn, and the pushed rows are one
+    count line under the rest (row ux5-status-rows R1)."""
+    found, landed, owing = [], 0, 0
+    live = []
     for r in seq(part.get("rows")):
         r = mapping(r)
         if r.get("closed"):
             continue
+        if r.get("state") in LANDED:
+            landed += 1
+            owed = r.get("owed")
+            if isinstance(owed, (int, float)) and not isinstance(owed, bool) and owed > 0:
+                owing += 1
+            continue
+        live.append(r)
+    for r in sorted(live, key=_live_order):
         said = []
         nxt = mapping(r.get("next")) if r.get("next") is not None else {}
         step = nxt.get("command") or nxt.get("text")
@@ -357,9 +378,12 @@ def _rows(t, obj, part, hand, sources, slots):
         elif r.get("gate_read") not in (None, "ok"):
             said.append(t.text("status.rows.gate.unread"))
         found.append(row([shown(r.get("row")), shown(r.get("level")), shown(r.get("state")), "; ".join(said)]))
+    source = _source(sources, "rows")
+    fold = [row(t.text("status.rows.landed", n=landed, owing=owing, command=command(source)), DIM, True)] \
+        if landed else []
     if not found:
-        return [row(t.text("status.rows.none"))]
-    return capped(t, found, _source(sources, "rows"))
+        return fold or [row(t.text("status.rows.none"))]
+    return capped(t, found, source) + fold
 
 
 def _owner(t, obj, part, hand, sources, slots):
@@ -413,11 +437,34 @@ BUILD = {"sessions": _sessions, "gate": _gate, "backlog": _backlog, "runs": _run
          "owner": _owner}
 
 
-def part(t, obj, name, slots):
-    """One of the five parts: its mark, its label and its rows, behind one guard, so a value of
-    the wrong kind or a time out of range makes this part read not read and the others draw."""
+def _undeclared(obj, name):
+    """True for a part nothing set up (row ux5-status-rows R2): no watcher declared, or no hq among
+    the checkouts for the rows, with no fault and no hand to say."""
+    if not isinstance(obj, dict) or obj.get("fault") is not None:
+        return False
+    if any(h.get("part") == name for h in entries(obj, "hand")):
+        return False
+    if name == "watchers":
+        return "watchers" in obj and isinstance(obj["watchers"], list) and not obj["watchers"]
+    if name == "rows":
+        p = obj.get("rows")
+        sources = [s for s in entries(obj, "sources") if s.get("name") in SOURCES["rows"]]
+        return isinstance(p, dict) and p.get("state") == "not read" and not sources \
+            and not mapping(obj.get("covers")).get("hq")
+    return False
+
+
+def part(t, obj, name, slots, every=False):
+    """One of the seven parts: its mark, its label and its rows, behind one guard, so a value of
+    the wrong kind or a time out of range makes this part read not read and the others draw. A
+    part nothing set up draws no line unless `every` (`status --all`)."""
     if name in SU6 and not (isinstance(obj, dict) and name in obj):
         return
+    try:
+        if not every and _undeclared(obj, name):
+            return
+    except WRONG:
+        pass
     label = t.text("status.label." + name)
     try:
         mark, rows = _part(t, obj, name, slots, label)
@@ -530,8 +577,8 @@ def _hint(obj, slots):
     return None
 
 
-def draw(t, obj, slots, named=()):
-    """The whole screen: the five parts in order, then the foot."""
+def draw(t, obj, slots, named=(), every=False):
+    """The whole screen: the seven parts in order, then the foot."""
     for name in PARTS:
-        part(t, obj, name, slots)
+        part(t, obj, name, slots, every)
     foot(t, obj, slots, named)

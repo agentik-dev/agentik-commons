@@ -231,7 +231,8 @@ class OrderTest(JoinHome):
     def test_j5_a_slow_read_holds_no_part_above_it(self):
         self.read()  # the describe cache
         self.answer(run={"file": os.path.join(FIX, "run-old.json"), "sleep": 0.8})
-        p = subprocess.Popen([LAUNCHER, "status", "--now", NOW, "--ps", self.ps], stdout=subprocess.PIPE,
+        # --all: the rows part, with no hq here, is drawn only under it (row ux5-status-rows R2)
+        p = subprocess.Popen([LAUNCHER, "status", "--all", "--now", NOW, "--ps", self.ps], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=self.env(TZ="UTC"), cwd=self.repo)
         self.addCleanup(self.kill, p.pid)
         at = {}

@@ -102,6 +102,7 @@ Each item below is one message the command prints, by its id; the writer in `ter
 - `flag.why`: Why you want it, in one line (with --request).
 - `flag.as_login`: The gh account to send the issue as.
 - `flag.issues_all`: List every open issue, the triaged and deferred ones too.
+- `flag.status_all`: Draw every part, the ones nothing set up too.
 - `flag.repos`: Read this OWNER/NAME in place of the suite's repos; give it once a repo.
 - `flag.close_as`: Why it closes: completed, or not-planned.
 - `flag.draft`: The draft to work on, by its id, where more than one waits.
@@ -642,6 +643,7 @@ Each item below is one message the command prints, by its id; the writer in `ter
 - `status.label.owner`: owner
 - `status.rows.none`: none in flight
 - `status.rows.nohq`: not read: no hq among the checkouts read
+- `status.rows.landed`: `{n}` landed, `{owing}` with owed steps: `{command}`
 - `status.rows.next`: next: `{next}`
 - `status.rows.gate.passed`: gate `{id}` passed
 - `status.rows.gate.failed`: gate `{id}` failed
