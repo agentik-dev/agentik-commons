@@ -80,9 +80,9 @@ def slots(tool="agentik"):
     return {"status": tool + " status", "doctor": tool + " doctor", "tool": tool}
 
 
-def draw(obj, tty, tool="agentik", **kw):
+def draw(obj, tty, tool="agentik", every=False, **kw):
     t, out, err = make(tty, **kw)
-    screen_module().draw(t, obj, slots(tool))
+    screen_module().draw(t, obj, slots(tool), every=every)
     t.flush()
     return out.getvalue(), err.getvalue()
 
@@ -203,7 +203,8 @@ class WordsTest(unittest.TestCase):
     def test_no_watcher_declared(self):
         obj = load("quiet")
         obj["watchers"] = []
-        self.assertEqual(rows(obj)[0], "note  watchers  none declared")
+        self.assertFalse([r for r in rows(obj) if "watchers" in r])  # row ux5-status-rows R2
+        self.assertEqual(piped(obj, every=True)[0].splitlines()[0], "note  watchers  none declared")
 
     def test_a_watcher_not_checked(self):
         obj = load("quiet")

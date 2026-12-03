@@ -276,7 +276,7 @@ def _full(cmd, nouns, now, text):
     slots = cmd.slots()
 
     def on_part(name, obj):
-        status_screen.part(t, obj, name, slots)
+        status_screen.part(t, obj, name, slots, cmd.opts["status_all"])
         t.flush()
         if t.out.gone:  # the reader closed the pipe: raised here, run_all ends every read
             raise BrokenPipeError("stdout closed")

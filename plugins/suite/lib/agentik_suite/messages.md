@@ -102,6 +102,7 @@ Each item below is one message the command prints, by its id; the writer in `ter
 - `flag.why`: Why you want it, in one line (with --request).
 - `flag.as_login`: The gh account to send the issue as.
 - `flag.issues_all`: List every open issue, the triaged and deferred ones too.
+- `flag.status_all`: Draw every part, the ones nothing set up too.
 - `flag.repos`: Read this OWNER/NAME in place of the suite's repos; give it once a repo.
 - `flag.close_as`: Why it closes: completed, or not-planned.
 - `flag.draft`: The draft to work on, by its id, where more than one waits.

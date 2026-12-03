@@ -434,11 +434,34 @@ BUILD = {"sessions": _sessions, "gate": _gate, "backlog": _backlog, "runs": _run
          "owner": _owner}
 
 
-def part(t, obj, name, slots):
-    """One of the five parts: its mark, its label and its rows, behind one guard, so a value of
-    the wrong kind or a time out of range makes this part read not read and the others draw."""
+def _undeclared(obj, name):
+    """True for a part nothing set up (row ux5-status-rows R2): no watcher declared, or no hq among
+    the checkouts for the rows, with no fault and no hand to say."""
+    if not isinstance(obj, dict) or obj.get("fault") is not None:
+        return False
+    if any(h.get("part") == name for h in entries(obj, "hand")):
+        return False
+    if name == "watchers":
+        return "watchers" in obj and isinstance(obj["watchers"], list) and not obj["watchers"]
+    if name == "rows":
+        p = obj.get("rows")
+        sources = [s for s in entries(obj, "sources") if s.get("name") in SOURCES["rows"]]
+        return isinstance(p, dict) and p.get("state") == "not read" and not sources \
+            and not mapping(obj.get("covers")).get("hq")
+    return False
+
+
+def part(t, obj, name, slots, every=False):
+    """One of the seven parts: its mark, its label and its rows, behind one guard, so a value of
+    the wrong kind or a time out of range makes this part read not read and the others draw. A
+    part nothing set up draws no line unless `every` (`status --all`)."""
     if name in SU6 and not (isinstance(obj, dict) and name in obj):
         return
+    try:
+        if not every and _undeclared(obj, name):
+            return
+    except WRONG:
+        pass
     label = t.text("status.label." + name)
     try:
         mark, rows = _part(t, obj, name, slots, label)
@@ -551,8 +574,8 @@ def _hint(obj, slots):
     return None
 
 
-def draw(t, obj, slots, named=()):
-    """The whole screen: the five parts in order, then the foot."""
+def draw(t, obj, slots, named=(), every=False):
+    """The whole screen: the seven parts in order, then the foot."""
     for name in PARTS:
-        part(t, obj, name, slots)
+        part(t, obj, name, slots, every)
     foot(t, obj, slots, named)

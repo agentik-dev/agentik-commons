@@ -414,7 +414,8 @@ class MergedVerbsTest(Sc4Home):
         (("doctor", "--dry-run"), "--dry-run is not a flag of doctor", "agentik help doctor",
          "unknown_flag"),
         (("docter", "--yes"), "docter is not a verb", "agentik help doctor", "unknown_verb"),
-        (("status", "--all"), "--all is not a flag of status", "agentik help status", "unknown_flag"),
+        # status takes --all since ux5-status-rows R2: --dry-run stands for a flag it refuses
+        (("status", "--dry-run"), "--dry-run is not a flag of status", "agentik help status", "unknown_flag"),
         (("setup", "--all"), "--all is not a flag of setup", "agentik help setup", "unknown_flag"),
         (("install-cli", "--all"), "--all is not a flag of install-cli", "agentik help install-cli",
          "unknown_flag"),
