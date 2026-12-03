@@ -331,6 +331,13 @@ def _closed(r):
     return r.get("state") in CLOSED or bool(r.get("done"))
 
 
+def _owed(r):
+    """A row's count of owed steps, read with no pin (row ux5-status-rows R1): a number, else None,
+    so an answer of a shape before `owed` stays read whole."""
+    owed = r.get("owed") if isinstance(r, dict) else None
+    return owed if _kind_ok(owed, (NUM,)) else None
+
+
 def _worktrees(answer):
     """The worktrees of the open rows of a rows answer, each once, in the answer's order."""
     found = []
@@ -380,7 +387,8 @@ def _rows(srcs, joins):
                    "text": _plain(pin.get(nxt, "text", TEXT, NONE)),
                    "command": _plain(pin.get(nxt, "command", TEXT, NONE))},
                "worktree": pin.get(r, "worktree", TEXT, NONE),
-               "closed": _closed(r) if isinstance(r, dict) else False, "gate": None, "gate_read": None}
+               "closed": _closed(r) if isinstance(r, dict) else False, "gate": None, "gate_read": None,
+               "owed": _owed(r)}
         wt = got["worktree"]
         if isinstance(wt, str) and wt and not got["closed"]:
             j = joins.get(wt)

@@ -642,6 +642,7 @@ Each item below is one message the command prints, by its id; the writer in `ter
 - `status.label.owner`: owner
 - `status.rows.none`: none in flight
 - `status.rows.nohq`: not read: no hq among the checkouts read
+- `status.rows.landed`: `{n}` landed, `{owing}` with owed steps: `{command}`
 - `status.rows.next`: next: `{next}`
 - `status.rows.gate.passed`: gate `{id}` passed
 - `status.rows.gate.failed`: gate `{id}` failed

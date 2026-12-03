@@ -21,6 +21,8 @@ GAVE_NOTHING = ("timed out", "unreadable", "changed")
 CAP = 5  # rows under a part's first, before `and {n} more`
 HELPER_ORDER = ("busy", "quiet", "done")
 DIM = "hint"
+LIVE_ORDER = ("running", "reviewed", "built", "ready")  # a live row's states first, in this order
+LANDED = ("pushed",)  # a row's state folded into the one count line (row ux5-status-rows R1)
 SU6 = ("rows", "owner")  # the two parts an object of su2's shape does not hold
 
 
@@ -336,14 +338,30 @@ def _runs(t, obj, part, hand, sources, slots):
     return rows
 
 
+def _live_order(r):
+    """A live row's place (row ux5-status-rows R1): running, reviewed, built, ready, then the rest."""
+    state = r.get("state")
+    return LIVE_ORDER.index(state) if state in LIVE_ORDER else len(LIVE_ORDER)
+
+
 def _rows(t, obj, part, hand, sources, slots):
     """One line a row in flight: its name, level, word, next step and the gate's newest result
-    for its worktree; a closed row is not drawn."""
-    found = []
+    for its worktree, ordered by its state; a closed row is not drawn, and the pushed rows are one
+    count line under the rest (row ux5-status-rows R1)."""
+    found, landed, owing = [], 0, 0
+    live = []
     for r in seq(part.get("rows")):
         r = mapping(r)
         if r.get("closed"):
             continue
+        if r.get("state") in LANDED:
+            landed += 1
+            owed = r.get("owed")
+            if isinstance(owed, (int, float)) and not isinstance(owed, bool) and owed > 0:
+                owing += 1
+            continue
+        live.append(r)
+    for r in sorted(live, key=_live_order):
         said = []
         nxt = mapping(r.get("next")) if r.get("next") is not None else {}
         step = nxt.get("command") or nxt.get("text")
@@ -357,9 +375,12 @@ def _rows(t, obj, part, hand, sources, slots):
         elif r.get("gate_read") not in (None, "ok"):
             said.append(t.text("status.rows.gate.unread"))
         found.append(row([shown(r.get("row")), shown(r.get("level")), shown(r.get("state")), "; ".join(said)]))
+    source = _source(sources, "rows")
+    fold = [row(t.text("status.rows.landed", n=landed, owing=owing, command=command(source)), DIM, True)] \
+        if landed else []
     if not found:
-        return [row(t.text("status.rows.none"))]
-    return capped(t, found, _source(sources, "rows"))
+        return fold or [row(t.text("status.rows.none"))]
+    return capped(t, found, source) + fold
 
 
 def _owner(t, obj, part, hand, sources, slots):
