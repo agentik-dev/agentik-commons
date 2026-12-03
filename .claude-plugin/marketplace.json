@@ -20,7 +20,7 @@
         "url": "https://github.com/agentik-dev/agentik-decisions.git",
         "path": "plugin"
       },
-      "description": "Keeps a repo's decisions in one DECISIONS.md and lets you show, find, add, ask, answer and render them, plus doctor and backlog; the file stays in the repo, the plugin holds no data."
+      "description": "Keeps a repo's decisions in one DECISIONS.md: show, find and add entries, ask the owner and record answers, and render them into each CLAUDE.md; the file stays in the repo, the plugin holds no data."
     },
     {
       "name": "respeak",
