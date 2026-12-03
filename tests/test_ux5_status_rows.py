@@ -1,7 +1,8 @@
 """Packet ux5-status-rows: `status` leads with the rows in flight and hides the parts nobody set up.
 
-R1: the rows part orders live rows by state (running, reviewed, built, ready, then any other state
-not pushed) and folds pushed rows into one count line. R2: a part with nothing declared (no
+R1, amended by review 1's ruling: the rows part orders live rows by the states the rows read gives,
+the one furthest from done first (building, to fix, built, reviewed, ready, then any other state not
+pushed, in the read's order) and folds pushed rows into one count line. R2: a part with nothing declared (no
 watchers, no hq among the checkouts) prints no line unless `--all`; a watcher declared but not
 checked still draws its part (review 1 F1). R3: the README's count of parts
 is what `status --all` prints, and its no-clone install sentence names `agentik setup`.
@@ -56,22 +57,29 @@ class FoldTest(RowsHome):
         self.rows_answer(obj)
         part = part_lines(self.screen(), "rows")
         self.assertEqual(len(part), 4, part)
-        self.assertIn("kb9-wren", part[0])
-        self.assertIn("kb7-reed", part[1])
+        self.assertIn("kb7-reed", part[0])  # built before reviewed (R1, amended)
+        self.assertIn("kb9-wren", part[1])
         self.assertIn("kb8-moth", part[2])
         self.assertFalse([l for l in part if "-old" in l], part)
         self.assertIn("4 landed, 2 with owed steps: agentik %s rows" % ROWS, part[3])  # the rows read's tool
         self.assertNotIn("more", part[3])
 
-    def test_r1_order_of_states(self):
+    def order(self, states):
+        """The states of the rows part's lines, for one row a state given in `states`' order."""
         obj = fix("rows.json")
         base = obj["rows"][1]
-        states = ("briefed", "ready", "built", "reviewed", "running")
-        obj["rows"] = [dict(base, row="kc%d-%s" % (i, s), state=s) for i, s in enumerate(states)]
+        obj["rows"] = [dict(base, row="kc%d-%s" % (i, s.replace(" ", "-")), state=s) for i, s in enumerate(states)]
         self.rows_answer(obj)
         part = part_lines(self.screen(), "rows")
-        got = [next(s for s in states if "-" + s + " " in l + " ") for l in part]
-        self.assertEqual(got, ["running", "reviewed", "built", "ready", "briefed"], part)
+        return [next(s for s in states if "-" + s.replace(" ", "-") + " " in l + " ") for l in part]
+
+    def test_r1_order_of_states(self):
+        """The rows read's own states (its rows.py, word and judged), furthest from
+        done first; the cap of five rows splits them over two screens."""
+        self.assertEqual(self.order(("ready", "reviewed", "to fix", "built", "building")),
+                         ["building", "to fix", "built", "reviewed", "ready"])
+        self.assertEqual(self.order(("landed", "waits", "ready", "to rule", "briefed")),
+                         ["ready", "landed", "waits", "to rule", "briefed"])
 
 
 class FreshTest(ReadHome):

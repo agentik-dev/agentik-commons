@@ -21,7 +21,9 @@ GAVE_NOTHING = ("timed out", "unreadable", "changed")
 CAP = 5  # rows under a part's first, before `and {n} more`
 HELPER_ORDER = ("busy", "quiet", "done")
 DIM = "hint"
-LIVE_ORDER = ("running", "reviewed", "built", "ready")  # a live row's states first, in this order
+# a live row's states first, in this order: the states the rows read gives (its
+# rows.py, word and judged), the one furthest from done first (ux5-status-rows R1, amended)
+LIVE_ORDER = ("building", "to fix", "built", "reviewed", "ready")
 LANDED = ("pushed",)  # a row's state folded into the one count line (row ux5-status-rows R1)
 SU6 = ("rows", "owner")  # the two parts an object of su2's shape does not hold
 
@@ -339,7 +341,8 @@ def _runs(t, obj, part, hand, sources, slots):
 
 
 def _live_order(r):
-    """A live row's place (row ux5-status-rows R1): running, reviewed, built, ready, then the rest."""
+    """A live row's place (row ux5-status-rows R1, amended): building, to fix, built, reviewed,
+    ready, then the rest in the read's order."""
     state = r.get("state")
     return LIVE_ORDER.index(state) if state in LIVE_ORDER else len(LIVE_ORDER)
 
