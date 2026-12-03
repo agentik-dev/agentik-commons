@@ -424,7 +424,8 @@ class NoEntryVersionTest(unittest.TestCase):
 
 class DescriptionTest(unittest.TestCase):
     """Packet ux15-plugin-descs: the marketplace's description is the source. R1:
-    `--local` holds each checkout's plugin.json to it."""
+    `--local` holds each checkout's plugin.json to it; R2: the plain check holds
+    the plugins this repo holds to theirs in the published file."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -490,6 +491,55 @@ class DescriptionTest(unittest.TestCase):
         code, out, err = self.local()
         self.assertEqual(len(err.splitlines()), 1, err)
         self.assertIn("plugins[0] (session): cannot read %s" % manifest, err)
+
+    def copy_of_commons(self):
+        """This repo's check, its published file and its own plugins' manifests, in a
+        temp folder."""
+        repo = Path(self.tmp.name, "commons")
+        for rel in ("scripts/marketplace-check", ".claude-plugin/marketplace.json"):
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, repo / rel)
+        for manifest in ROOT.glob("plugins/*/.claude-plugin/plugin.json"):
+            rel = manifest.relative_to(ROOT)
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(manifest, repo / rel)
+        return repo
+
+    def run_copy(self, repo):
+        p = subprocess.run([sys.executable, str(repo / "scripts" / "marketplace-check")],
+                           capture_output=True, text=True, cwd=repo)
+        return p.returncode, p.stdout, p.stderr
+
+    def test_r2_the_committed_suite_matches_its_entry(self):
+        entry = next(p for p in self.data["plugins"] if p["name"] == "suite")
+        manifest = json.loads((ROOT / "plugins/suite/.claude-plugin/plugin.json").read_text())
+        self.assertEqual(manifest["description"], entry["description"])
+
+    def test_r2_a_drifted_commons_plugin_fails_the_plain_check(self):
+        repo = self.copy_of_commons()
+        self.assertEqual(self.run_copy(repo)[0], 0)
+        manifest = repo / "plugins/suite/.claude-plugin/plugin.json"
+        data = json.loads(manifest.read_text())
+        data["description"] = "The suite in one install."
+        manifest.write_text(json.dumps(data))
+        code, out, err = self.run_copy(repo)
+        self.assertEqual((code, out), (1, ""))
+        lines = err.splitlines()
+        self.assertEqual(len(lines), 3, err)
+        self.assertTrue(all("plugins[5] (suite): " in line for line in lines), err)
+        self.assertTrue(lines[2].endswith(json.dumps("The suite in one install.")), err)
+        # a fixture published file in a temp folder is held to this repo's plugins
+        published = json.loads(FILE.read_text())
+        published["plugins"][5]["description"] = "Something else."
+        path = os.path.join(self.tmp.name, "m.json")
+        Path(path).write_text(json.dumps(published))
+        code, _, err = check(path)
+        self.assertEqual(code, 1)
+        self.assertIn("plugins[5] (suite): plugin.json's description differs", err)
+        shutil.rmtree(repo / "plugins")
+        code, _, err = self.run_copy(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("plugins[5] (suite): cannot read ", err)
 
 
 if __name__ == "__main__":

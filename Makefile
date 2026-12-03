@@ -69,7 +69,7 @@ help:
 	@echo 'make lint               sh -n on the front door, sync and setup, the front door line bound, the README top'
 	@echo 'make hygiene            the hygiene scan of this repo'
 	@echo 'make recordlint         HANDOFF.md and NICE_TO_HAVE.md against their tables'
-	@echo 'make marketplace-check  the shape of .claude-plugin/marketplace.json'
+	@echo 'make marketplace-check  the shape of .claude-plugin/marketplace.json, and suite'"'"'s plugin.json description against its entry'
 	@echo 'make voice              the suite command'"'"'s catalogue through the voice scanner, then its sidecar'
 	@echo 'make voice-check        the catalogue against design/voice/checked.sha256 (in check)'
 	@echo 'make local-marketplace  the marketplace with file:// urls into AGENTIK_MARKETPLACE_DIR,'

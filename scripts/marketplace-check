@@ -31,7 +31,9 @@ its checkout's `<path>/.claude-plugin/plugin.json` and is three problem lines
 where that file's `description` differs, the plugin named on each, then the
 marketplace's text, then plugin.json's (`(none)` where it holds none); an
 absent checkout, or a plugin.json that cannot be read, is not JSON or is not an
-object, is one line. The check never rewrites a file.
+object, is one line. Without `--local` the same holds for the plugins this repo
+holds itself (suite, at `plugins/suite`), read under the commons checkout this
+script runs from, whatever folder FILE is in. The check never rewrites a file.
 Nothing is fetched.
 
 Exit codes report the task, not the content: 0 the file is valid, 1 a check
@@ -51,6 +53,7 @@ PUBLIC = "https://github.com/agentik-dev/agentik-%s.git"
 COMMONS = PUBLIC % "commons"
 SUITE_PATH = "plugins/suite"
 DEFAULT = ".claude-plugin/marketplace.json"
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 USAGE = "usage: marketplace-check [--local] [FILE]"
 ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 
@@ -152,8 +155,9 @@ def problems(data, local):
             out.append("%s: source.path is not %r" % (where, path))
         if "version" in plugin:
             out.append("%s: version is set; plugin.json holds the one version" % where)
-        if url and source.get("path") == path and local:
-            out += described(plugin, where, unquote(urlsplit(source["url"]).path))
+        if url and source.get("path") == path and (local or tool == SUITE):
+            base = unquote(urlsplit(source["url"]).path) if local else HERE
+            out += described(plugin, where, base)
     return out
 
 
