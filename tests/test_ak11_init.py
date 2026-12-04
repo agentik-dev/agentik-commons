@@ -477,6 +477,66 @@ class InitTest(Home):
         self.assertEqual(code, 0, err)
         self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
+    def test_29_a_signal_during_the_undo_is_ignored(self):
+        """Packet ci1-init-undo F1: once the undo runs, SIGTERM and SIGINT are both ignored, so it
+        always finishes: DIR's parent as before, DIR empty, and the exit the first cause's; each
+        handler before is back after. The signals are this process's own, sent by its pid."""
+        import signal
+        from agentik_suite import init
+        real_rename, real_unlink = os.rename, os.unlink
+
+        def reached(signum, frame):
+            raise AssertionError("signal %d reached the test" % signum)
+
+        guard = {signal.SIGTERM: reached, signal.SIGINT: signal.default_int_handler}
+        for sig, handler in guard.items():
+            self.addCleanup(signal.signal, sig, signal.signal(sig, handler))
+
+        def mover(first):
+            def rename(a, b):
+                if os.path.basename(a) == "scripts":
+                    if first == "oserror":
+                        raise OSError(18, "Cross-device link", a)
+                    if first == "interrupt":
+                        raise KeyboardInterrupt
+                    os.kill(os.getpid(), first)
+                return real_rename(a, b)
+            return rename
+
+        def undoer(then, fired):
+            def unlink(p, *a, **k):
+                if not fired:
+                    fired.append(p)
+                    os.kill(os.getpid(), then)
+                return real_unlink(p, *a, **k)
+            return unlink
+
+        for shape, first, then, raised, code in (
+                ("oserror-term", "oserror", signal.SIGTERM, None, 1),
+                ("interrupt-term", "interrupt", signal.SIGTERM, KeyboardInterrupt, None),
+                ("sigint-term", signal.SIGINT, signal.SIGTERM, KeyboardInterrupt, None),
+                ("term-int", signal.SIGTERM, signal.SIGINT, SystemExit, 143),
+                ("term-term", signal.SIGTERM, signal.SIGTERM, SystemExit, 143)):
+            with self.subTest(shape):
+                d = self.at(shape)
+                os.mkdir(d)
+                before, fired = sorted(os.listdir(self.T)), []
+                with mock.patch.object(init.os, "rename", mover(first)), \
+                        mock.patch.object(init.os, "unlink", undoer(then, fired)):
+                    try:
+                        got, out, err = self.inproc("init", "--kind", "hq", d)
+                        ended = (None, got)
+                    except BaseException as e:  # noqa: B902: the outcome is what is checked
+                        ended, err = (type(e), getattr(e, "code", None)), ""
+                self.assertTrue(fired)
+                self.assertEqual(sorted(os.listdir(self.T)), before)
+                self.assertEqual(sorted(os.listdir(d)), [])
+                self.assertEqual(ended, (raised, code), err)
+                if raised is None:
+                    self.assertIn("Cross-device link", err)
+                for sig, handler in guard.items():
+                    self.assertIs(signal.getsignal(sig), handler)
+
 
 if __name__ == "__main__":
     unittest.main()

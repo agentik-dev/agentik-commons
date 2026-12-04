@@ -117,9 +117,8 @@ def _call(git, args, env):
         return 1, (err or out).decode("utf-8", "replace")
     except BaseException:  # ci1-init-undo R2: git stopped first, so it writes nothing after the undo
         p.kill()
-        p.wait()
-        p.stdout.close()
-        p.stderr.close()
+        with p:  # its pipes closed and git reaped, by Popen's own exit (term's writer rule)
+            pass
         raise
     return p.returncode, (err or out).decode("utf-8", "replace") if p.returncode else ""
 
@@ -162,7 +161,9 @@ def _undo(moved, made, path):
 def _back(there, moved, made, path, stage):
     """The undo after a failure or an interruption (ci1-init-undo R2): what init moved into DIR;
     where DIR was absent and the stage is gone, it was renamed to DIR whole, so each path init
-    wrote there and DIR itself, where it is then empty."""
+    wrote there and DIR itself, where it is then empty. SIGINT and SIGTERM are ignored from its
+    start until `_write` restores them, so it always finishes (F1)."""
+    _ignore()
     if there or os.path.lexists(stage):
         _undo(moved, made, path)
         return
@@ -230,23 +231,41 @@ def _stage_name(path):
     return ".%s.init-%d." % (os.path.basename(path)[:NAME_CUT], os.getpid())
 
 
+def _ignore():
+    """SIGINT and SIGTERM ignored until `_write` restores them, so an undo begun runs to its end
+    (ci1-init-undo F1; as `apply._ignore`)."""
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, signal.SIG_IGN)
+        except ValueError:  # not the main thread
+            pass
+
+
 def _term(signum, frame):
-    """SIGTERM while init writes (ci1-init-undo R3): raised inside the process, so the undo runs,
-    a second one ignored while it does; the exit is 143."""
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    """SIGTERM, or SIGINT where Python's own handler was in place, while init writes (R3, F1):
+    both ignored from the first on, and the first raised inside the process, so the undo runs to
+    its end; the exit is 143 for SIGTERM, the KeyboardInterrupt's for SIGINT."""
+    _ignore()
+    if signum == signal.SIGINT:
+        raise KeyboardInterrupt
     raise SystemExit(128 + signum)
 
 
 def _write(*args):
-    """`_staged` with SIGTERM turned into its undo, the handler before restored after (R3)."""
+    """`_staged` with SIGTERM and SIGINT turned into its undo, each handler before restored after
+    (R3, F1); a SIGINT handler other than Python's own is left in place until the undo."""
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
-        saved = signal.signal(signal.SIGTERM, _term)
-    except ValueError:  # not the main thread: the default handler stays
+        signal.signal(signal.SIGTERM, _term)
+    except ValueError:  # not the main thread: the handlers stay
         return _staged(*args)
+    if saved[signal.SIGINT] is signal.default_int_handler:
+        signal.signal(signal.SIGINT, _term)
     try:
         return _staged(*args)
     finally:
-        signal.signal(signal.SIGTERM, signal.SIG_DFL if saved is None else saved)
+        for sig, was in saved.items():
+            signal.signal(sig, signal.SIG_DFL if was is None else was)
 
 
 def _staged(cmd, source, listed, path, parent, there, kept, git, slots, parent_shown):
