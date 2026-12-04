@@ -393,6 +393,23 @@ class InitTest(Home):
         self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "no_parent"))
         self.assertEqual(os.listdir(self.at("e")), [])
 
+    def test_26_the_stage_is_named_for_dir(self):
+        """Packet ci1-init-undo R1: the stage beside DIR is hidden and holds DIR's name, so a
+        leftover says whose it is."""
+        from agentik_suite import init
+        real_git, seen = init._git, []
+
+        def looks(git, stage, env):
+            seen.append(stage)
+            return real_git(git, stage, env)
+
+        with mock.patch.object(init, "_git", looks):
+            code, out, err = self.inproc("init", "--kind", "hq", self.at("pear-hq"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual([os.path.dirname(s) for s in seen], [self.T])
+        self.assertTrue(os.path.basename(seen[0]).startswith(".pear-hq.init-%d." % os.getpid()), seen[0])
+        self.assertEqual(os.listdir(self.T), ["pear-hq"])
+
 
 if __name__ == "__main__":
     unittest.main()

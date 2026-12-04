@@ -21,6 +21,7 @@ KEPT = (".git", ".DS_Store")  # what an empty folder may hold already (R4.6)
 SKIP = (".DS_Store",)  # never copied from the scaffold
 WALL = 10.0  # git init's wall, in seconds (R5)
 NAMED = 3  # the entries a refusal names before `and N more`
+NAME_CUT = 100  # the characters of DIR's name the stage's name holds (packet ci1-init-undo R1)
 
 
 def scaffold(lib):
@@ -202,11 +203,17 @@ def do_init(cmd, nouns):
     return 0
 
 
+def _stage_name(path):
+    """The stage's prefix, `.<DIR's name>.init-<pid>.`: hidden, and a leftover says whose it is
+    (packet ci1-init-undo R1); the name cut to NAME_CUT characters, under the file system's bound."""
+    return ".%s.init-%d." % (os.path.basename(path)[:NAME_CUT], os.getpid())
+
+
 def _write(cmd, source, listed, path, parent, there, kept, git, slots, parent_shown):
     """R5: the tree staged beside DIR, then moved in; None when done, git's text when git init
     failed. An OSError is exit 1 with DIR as it was."""
     try:
-        stage = tempfile.mkdtemp(dir=parent)
+        stage = tempfile.mkdtemp(prefix=_stage_name(path), dir=parent)
     except OSError as e:
         raise cmd.Usage("write_failed", "err.init.write", None, exit_code=1, path=parent_shown,
                         why=e.strerror or str(e), **slots)
