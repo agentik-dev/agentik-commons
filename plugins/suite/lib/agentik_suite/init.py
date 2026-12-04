@@ -114,6 +114,12 @@ def _call(git, args, env):
         p.kill()
         out, err = p.communicate()
         return 1, (err or out).decode("utf-8", "replace")
+    except BaseException:  # ci1-init-undo R2: git stopped first, so it writes nothing after the undo
+        p.kill()
+        p.wait()
+        p.stdout.close()
+        p.stderr.close()
+        raise
     return p.returncode, (err or out).decode("utf-8", "replace") if p.returncode else ""
 
 
@@ -150,6 +156,20 @@ def _undo(moved, made, path):
                 (os.rmdir if folder else os.unlink)(os.path.join(path, rel))
             except OSError:
                 pass
+
+
+def _back(there, moved, made, path, stage):
+    """The undo after a failure or an interruption (ci1-init-undo R2): what init moved into DIR;
+    where DIR was absent and the stage is gone, it was renamed to DIR whole, so each path init
+    wrote there and DIR itself, where it is then empty."""
+    if there or os.path.lexists(stage):
+        _undo(moved, made, path)
+        return
+    _undo(sorted(made), made, path)
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
 
 
 def do_init(cmd, nouns):
@@ -211,7 +231,8 @@ def _stage_name(path):
 
 def _write(cmd, source, listed, path, parent, there, kept, git, slots, parent_shown):
     """R5: the tree staged beside DIR, then moved in; None when done, git's text when git init
-    failed. An OSError is exit 1 with DIR as it was."""
+    failed. An OSError is exit 1 with DIR as it was; any other exception, an interrupt among them,
+    is undone the same way and raised again (ci1-init-undo R2)."""
     try:
         stage = tempfile.mkdtemp(prefix=_stage_name(path), dir=parent)
     except OSError as e:
@@ -232,25 +253,27 @@ def _write(cmd, source, listed, path, parent, there, kept, git, slots, parent_sh
             code, said = _git(git, stage, cmd.env)
             if code != 0:
                 return said
+        made = _made(stage)  # before the rename, so an interruption after it undoes the whole
         if not there:
             os.rename(stage, path)
             return None
-        made = _made(stage)
         for name in sorted(os.listdir(stage)):
             to = os.path.join(path, name)
             if os.path.lexists(to):  # review 1 F1: another program made it since DIR was read
-                _undo(moved, made, path)
                 raise cmd.Usage("not_empty", "err.init.full", None, found=name, **slots)
             os.rename(os.path.join(stage, name), to)
             moved.append(name)
         return None
     except OSError as e:
-        _undo(moved, made, path)
+        _back(there, moved, made, path, stage)
         where = e.filename if isinstance(e.filename, str) else path
         if where == stage or where.startswith(stage + os.sep):
             where = os.path.join(slots["dir"], os.path.relpath(where, stage))
         raise cmd.Usage("write_failed", "err.init.write", None, exit_code=1, path=where,
                         why=e.strerror or str(e), **slots)
+    except BaseException:  # ci1-init-undo R2: a refusal, an interrupt, any other: undone, then on
+        _back(there, moved, made, path, stage)
+        raise
     finally:
         if os.path.isdir(stage):
             shutil.rmtree(stage, ignore_errors=True)

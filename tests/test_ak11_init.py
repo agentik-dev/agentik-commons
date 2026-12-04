@@ -410,6 +410,48 @@ class InitTest(Home):
         self.assertTrue(os.path.basename(seen[0]).startswith(".pear-hq.init-%d." % os.getpid()), seen[0])
         self.assertEqual(os.listdir(self.T), ["pear-hq"])
 
+    def test_27_an_interrupt_leaves_the_parent_as_it_was(self):
+        """Packet ci1-init-undo R2: a KeyboardInterrupt at `git init` (inside git's run, and after
+        it) or in the move, into an absent DIR or an empty one, leaves neither the stage nor part of
+        the scaffold, and goes on as the interruption."""
+        from agentik_suite import init
+        real_git, real_rename, real_popen = init._git, os.rename, subprocess.Popen
+
+        def git_then_stops(git, stage, env):
+            real_git(git, stage, env)
+            raise KeyboardInterrupt
+
+        class StopsInGit(real_popen):
+            def communicate(self, *a, **k):
+                raise KeyboardInterrupt
+
+        def stops_on_scripts(a, b):
+            if os.path.basename(a) == "scripts":
+                raise KeyboardInterrupt
+            return real_rename(a, b)
+
+        def moves_then_stops(a, b):
+            real_rename(a, b)
+            raise KeyboardInterrupt
+
+        for shape, there, git, rename, popen in (
+                ("git", False, git_then_stops, real_rename, real_popen),
+                ("git-there", True, git_then_stops, real_rename, real_popen),
+                ("in-git", False, real_git, real_rename, StopsInGit),
+                ("move", True, real_git, stops_on_scripts, real_popen),
+                ("move-whole", False, real_git, moves_then_stops, real_popen)):
+            d = self.at(shape)
+            if there:
+                os.mkdir(d)
+            before = sorted(os.listdir(self.T))
+            with mock.patch.object(init, "_git", git), mock.patch.object(init.os, "rename", rename), \
+                    mock.patch.object(init.subprocess, "Popen", popen):
+                with self.assertRaises(KeyboardInterrupt, msg=shape):
+                    self.inproc("init", "--kind", "hq", d)
+            self.assertEqual(sorted(os.listdir(self.T)), before, shape)
+            if there:
+                self.assertEqual(os.listdir(d), [], shape)
+
 
 if __name__ == "__main__":
     unittest.main()
