@@ -393,6 +393,150 @@ class InitTest(Home):
         self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "no_parent"))
         self.assertEqual(os.listdir(self.at("e")), [])
 
+    def test_26_the_stage_is_named_for_dir(self):
+        """Packet ci1-init-undo R1: the stage beside DIR is hidden and holds DIR's name, so a
+        leftover says whose it is."""
+        from agentik_suite import init
+        real_git, seen = init._git, []
+
+        def looks(git, stage, env):
+            seen.append(stage)
+            return real_git(git, stage, env)
+
+        with mock.patch.object(init, "_git", looks):
+            code, out, err = self.inproc("init", "--kind", "hq", self.at("pear-hq"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual([os.path.dirname(s) for s in seen], [self.T])
+        self.assertTrue(os.path.basename(seen[0]).startswith(".pear-hq.init-%d." % os.getpid()), seen[0])
+        self.assertEqual(os.listdir(self.T), ["pear-hq"])
+
+    def test_27_an_interrupt_leaves_the_parent_as_it_was(self):
+        """Packet ci1-init-undo R2: a KeyboardInterrupt at `git init` (inside git's run, and after
+        it) or in the move, into an absent DIR or an empty one, leaves neither the stage nor part of
+        the scaffold, and goes on as the interruption."""
+        from agentik_suite import init
+        real_git, real_rename, real_popen = init._git, os.rename, subprocess.Popen
+
+        def git_then_stops(git, stage, env):
+            real_git(git, stage, env)
+            raise KeyboardInterrupt
+
+        class StopsInGit(real_popen):
+            def communicate(self, *a, **k):
+                raise KeyboardInterrupt
+
+        def stops_on_scripts(a, b):
+            if os.path.basename(a) == "scripts":
+                raise KeyboardInterrupt
+            return real_rename(a, b)
+
+        def moves_then_stops(a, b):
+            real_rename(a, b)
+            raise KeyboardInterrupt
+
+        for shape, there, git, rename, popen in (
+                ("git", False, git_then_stops, real_rename, real_popen),
+                ("git-there", True, git_then_stops, real_rename, real_popen),
+                ("in-git", False, real_git, real_rename, StopsInGit),
+                ("move", True, real_git, stops_on_scripts, real_popen),
+                ("move-whole", False, real_git, moves_then_stops, real_popen)):
+            d = self.at(shape)
+            if there:
+                os.mkdir(d)
+            before = sorted(os.listdir(self.T))
+            with mock.patch.object(init, "_git", git), mock.patch.object(init.os, "rename", rename), \
+                    mock.patch.object(init.subprocess, "Popen", popen):
+                with self.assertRaises(KeyboardInterrupt, msg=shape):
+                    self.inproc("init", "--kind", "hq", d)
+            self.assertEqual(sorted(os.listdir(self.T)), before, shape)
+            if there:
+                self.assertEqual(os.listdir(d), [], shape)
+
+    def test_28_a_sigterm_while_git_init_runs(self):
+        """Packet ci1-init-undo R3: a child `init` sent SIGTERM while a stub `git init` sleeps
+        leaves no stage beside DIR and exits 143; in process, the handler before is back after."""
+        import signal
+        import time
+        mark = os.path.join(self.stubs, "started")
+        self.stub("slow/git", "#!/bin/sh\ncase $1 in init) : > '%s'; exec sleep 30 ;; esac\nexit 0\n"
+                  % mark)
+        env = self.env(PATH="%s:%s" % (os.path.join(self.stubs, "slow"), self.env()["PATH"]))
+        p = subprocess.Popen([str(LAUNCHER), "init", "--kind", "hq", "pear-hq"], cwd=self.T, env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        end = time.monotonic() + 30
+        while not os.path.exists(mark) and p.poll() is None and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(mark), "the stub git never started")
+        p.send_signal(signal.SIGTERM)  # this test's own child, by its pid
+        out, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 143, err)
+        self.assertEqual(os.listdir(self.T), [])
+        before = signal.getsignal(signal.SIGTERM)
+        code, out, err = self.inproc("init", "--kind", "hq", self.at("pear-hq"))
+        self.assertEqual(code, 0, err)
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
+
+    def test_29_a_signal_during_the_undo_is_ignored(self):
+        """Packet ci1-init-undo F1: once the undo runs, SIGTERM and SIGINT are both ignored, so it
+        always finishes: DIR's parent as before, DIR empty, and the exit the first cause's; each
+        handler before is back after. The signals are this process's own, sent by its pid."""
+        import signal
+        from agentik_suite import init
+        real_rename, real_unlink = os.rename, os.unlink
+
+        def reached(signum, frame):
+            raise AssertionError("signal %d reached the test" % signum)
+
+        guard = {signal.SIGTERM: reached, signal.SIGINT: signal.default_int_handler}
+        for sig, handler in guard.items():
+            self.addCleanup(signal.signal, sig, signal.signal(sig, handler))
+
+        def mover(first):
+            def rename(a, b):
+                if os.path.basename(a) == "scripts":
+                    if first == "oserror":
+                        raise OSError(18, "Cross-device link", a)
+                    if first == "interrupt":
+                        raise KeyboardInterrupt
+                    os.kill(os.getpid(), first)
+                return real_rename(a, b)
+            return rename
+
+        def undoer(then, fired):
+            def unlink(p, *a, **k):
+                if not fired:
+                    fired.append(p)
+                    os.kill(os.getpid(), then)
+                return real_unlink(p, *a, **k)
+            return unlink
+
+        for shape, first, then, raised, code in (
+                ("oserror-term", "oserror", signal.SIGTERM, None, 1),
+                ("interrupt-term", "interrupt", signal.SIGTERM, KeyboardInterrupt, None),
+                ("sigint-term", signal.SIGINT, signal.SIGTERM, KeyboardInterrupt, None),
+                ("term-int", signal.SIGTERM, signal.SIGINT, SystemExit, 143),
+                ("term-term", signal.SIGTERM, signal.SIGTERM, SystemExit, 143)):
+            with self.subTest(shape):
+                d = self.at(shape)
+                os.mkdir(d)
+                before, fired = sorted(os.listdir(self.T)), []
+                with mock.patch.object(init.os, "rename", mover(first)), \
+                        mock.patch.object(init.os, "unlink", undoer(then, fired)):
+                    try:
+                        got, out, err = self.inproc("init", "--kind", "hq", d)
+                        ended = (None, got)
+                    except BaseException as e:  # noqa: B902: the outcome is what is checked
+                        ended, err = (type(e), getattr(e, "code", None)), ""
+                self.assertTrue(fired)
+                self.assertEqual(sorted(os.listdir(self.T)), before)
+                self.assertEqual(sorted(os.listdir(d)), [])
+                self.assertEqual(ended, (raised, code), err)
+                if raised is None:
+                    self.assertIn("Cross-device link", err)
+                for sig, handler in guard.items():
+                    self.assertIs(signal.getsignal(sig), handler)
+
 
 if __name__ == "__main__":
     unittest.main()

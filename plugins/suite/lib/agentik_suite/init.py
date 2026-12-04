@@ -11,6 +11,7 @@ another program put there, which init never removes.
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 
@@ -21,6 +22,7 @@ KEPT = (".git", ".DS_Store")  # what an empty folder may hold already (R4.6)
 SKIP = (".DS_Store",)  # never copied from the scaffold
 WALL = 10.0  # git init's wall, in seconds (R5)
 NAMED = 3  # the entries a refusal names before `and N more`
+NAME_CUT = 100  # the characters of DIR's name the stage's name holds (packet ci1-init-undo R1)
 
 
 def scaffold(lib):
@@ -113,6 +115,11 @@ def _call(git, args, env):
         p.kill()
         out, err = p.communicate()
         return 1, (err or out).decode("utf-8", "replace")
+    except BaseException:  # ci1-init-undo R2: git stopped first, so it writes nothing after the undo
+        p.kill()
+        with p:  # its pipes closed and git reaped, by Popen's own exit (term's writer rule)
+            pass
+        raise
     return p.returncode, (err or out).decode("utf-8", "replace") if p.returncode else ""
 
 
@@ -149,6 +156,22 @@ def _undo(moved, made, path):
                 (os.rmdir if folder else os.unlink)(os.path.join(path, rel))
             except OSError:
                 pass
+
+
+def _back(there, moved, made, path, stage):
+    """The undo after a failure or an interruption (ci1-init-undo R2): what init moved into DIR;
+    where DIR was absent and the stage is gone, it was renamed to DIR whole, so each path init
+    wrote there and DIR itself, where it is then empty. SIGINT and SIGTERM are ignored from its
+    start until `_write` restores them, so it always finishes (F1)."""
+    _ignore()
+    if there or os.path.lexists(stage):
+        _undo(moved, made, path)
+        return
+    _undo(sorted(made), made, path)
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
 
 
 def do_init(cmd, nouns):
@@ -202,11 +225,55 @@ def do_init(cmd, nouns):
     return 0
 
 
-def _write(cmd, source, listed, path, parent, there, kept, git, slots, parent_shown):
-    """R5: the tree staged beside DIR, then moved in; None when done, git's text when git init
-    failed. An OSError is exit 1 with DIR as it was."""
+def _stage_name(path):
+    """The stage's prefix, `.<DIR's name>.init-<pid>.`: hidden, and a leftover says whose it is
+    (packet ci1-init-undo R1); the name cut to NAME_CUT characters, under the file system's bound."""
+    return ".%s.init-%d." % (os.path.basename(path)[:NAME_CUT], os.getpid())
+
+
+def _ignore():
+    """SIGINT and SIGTERM ignored until `_write` restores them, so an undo begun runs to its end
+    (ci1-init-undo F1; as `apply._ignore`)."""
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, signal.SIG_IGN)
+        except ValueError:  # not the main thread
+            pass
+
+
+def _term(signum, frame):
+    """SIGTERM, or SIGINT where Python's own handler was in place, while init writes (R3, F1):
+    both ignored from the first on, and the first raised inside the process, so the undo runs to
+    its end; the exit is 143 for SIGTERM, the KeyboardInterrupt's for SIGINT."""
+    _ignore()
+    if signum == signal.SIGINT:
+        raise KeyboardInterrupt
+    raise SystemExit(128 + signum)
+
+
+def _write(*args):
+    """`_staged` with SIGTERM and SIGINT turned into its undo, each handler before restored after
+    (R3, F1); a SIGINT handler other than Python's own is left in place until the undo."""
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
-        stage = tempfile.mkdtemp(dir=parent)
+        signal.signal(signal.SIGTERM, _term)
+    except ValueError:  # not the main thread: the handlers stay
+        return _staged(*args)
+    if saved[signal.SIGINT] is signal.default_int_handler:
+        signal.signal(signal.SIGINT, _term)
+    try:
+        return _staged(*args)
+    finally:
+        for sig, was in saved.items():
+            signal.signal(sig, signal.SIG_DFL if was is None else was)
+
+
+def _staged(cmd, source, listed, path, parent, there, kept, git, slots, parent_shown):
+    """R5: the tree staged beside DIR, then moved in; None when done, git's text when git init
+    failed. An OSError is exit 1 with DIR as it was; any other exception, an interrupt among them,
+    is undone the same way and raised again (ci1-init-undo R2)."""
+    try:
+        stage = tempfile.mkdtemp(prefix=_stage_name(path), dir=parent)
     except OSError as e:
         raise cmd.Usage("write_failed", "err.init.write", None, exit_code=1, path=parent_shown,
                         why=e.strerror or str(e), **slots)
@@ -225,25 +292,27 @@ def _write(cmd, source, listed, path, parent, there, kept, git, slots, parent_sh
             code, said = _git(git, stage, cmd.env)
             if code != 0:
                 return said
+        made = _made(stage)  # before the rename, so an interruption after it undoes the whole
         if not there:
             os.rename(stage, path)
             return None
-        made = _made(stage)
         for name in sorted(os.listdir(stage)):
             to = os.path.join(path, name)
             if os.path.lexists(to):  # review 1 F1: another program made it since DIR was read
-                _undo(moved, made, path)
                 raise cmd.Usage("not_empty", "err.init.full", None, found=name, **slots)
             os.rename(os.path.join(stage, name), to)
             moved.append(name)
         return None
     except OSError as e:
-        _undo(moved, made, path)
+        _back(there, moved, made, path, stage)
         where = e.filename if isinstance(e.filename, str) else path
         if where == stage or where.startswith(stage + os.sep):
             where = os.path.join(slots["dir"], os.path.relpath(where, stage))
         raise cmd.Usage("write_failed", "err.init.write", None, exit_code=1, path=where,
                         why=e.strerror or str(e), **slots)
+    except BaseException:  # ci1-init-undo R2: a refusal, an interrupt, any other: undone, then on
+        _back(there, moved, made, path, stage)
+        raise
     finally:
         if os.path.isdir(stage):
             shutil.rmtree(stage, ignore_errors=True)
