@@ -106,4 +106,7 @@ tests/test_records_cut.py: email
 # package to no tool's name, and c5ee9a6 spells it with a class; the fix's test hands the writer a
 # made-up ledger path, named as a ledger file is (the coordinator's ruling)
 tests/test_in5b_inbox_answer.py: sibling
+# ux15-plugin-descs' 1cadf9b called a test method named local on self, which the lan group reads as a host; renamed check_local at f9f4c61
+tests/test_marketplace.py: lan
+
 records: out

@@ -23,12 +23,24 @@ entry has the same shape as the five's: a name matching
 of the five fails), `git-subdir`, a `file://` url whose last segment is
 `agentik-<name>` and `path` `plugin`, and holds no `version`. The valid line counts
 the entries found. Without `--local` the file holds exactly the six, on their
-public urls. Nothing is fetched: the check reads the file only.
+public urls.
+
+The marketplace's `description` is the source of the text `/plugin` shows
+(packet ux15-plugin-descs): under `--local` each entry whose url passes reads
+its checkout's `<path>/.claude-plugin/plugin.json` and is three problem lines
+where that file's `description` differs, the plugin named on each, then the
+marketplace's text, then plugin.json's (`(none)` where it holds none); an
+absent checkout, or a plugin.json that cannot be read, is not JSON or is not an
+object, is one line. Without `--local` the same holds for the plugins this repo
+holds itself (suite, at `plugins/suite`), read under the commons checkout this
+script runs from, whatever folder FILE is in. The check never rewrites a file.
+Nothing is fetched.
 
 Exit codes report the task, not the content: 0 the file is valid, 1 a check
 said no (each on one stderr line), 2 usage or no readable file. Stdlib only.
 """
 import json
+import os
 import re
 import sys
 from urllib.parse import unquote, urlsplit
@@ -41,6 +53,7 @@ PUBLIC = "https://github.com/agentik-dev/agentik-%s.git"
 COMMONS = PUBLIC % "commons"
 SUITE_PATH = "plugins/suite"
 DEFAULT = ".claude-plugin/marketplace.json"
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 USAGE = "usage: marketplace-check [--local] [FILE]"
 ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 
@@ -60,6 +73,31 @@ def url_ok(url, tool, local):
     return (parts.scheme == "file" and parts.netloc == "" and path.startswith("/")
             and path.rstrip("/").rsplit("/", 1)[-1] == "agentik-" + tool
             and not parts.query and not parts.fragment)
+
+
+def said(text):
+    return json.dumps(text) if isinstance(text, str) else "(none)"
+
+
+def described(plugin, where, base):
+    """The lines saying plugin.json under base differs from the entry's text."""
+    if not os.path.isdir(base):
+        return ["%s: no checkout at %s" % (where, base)]
+    path = os.path.join(base, plugin["source"]["path"], ".claude-plugin", "plugin.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            manifest = json.loads(fh.read(), parse_constant=not_json)
+    except (OSError, UnicodeDecodeError) as exc:
+        return ["%s: cannot read %s: %s" % (where, path, getattr(exc, "strerror", None) or exc)]
+    except ValueError as exc:
+        return ["%s: %s is not JSON: %s" % (where, path, exc)]
+    if not isinstance(manifest, dict):
+        return ["%s: %s is not an object" % (where, path)]
+    if manifest.get("description") == plugin.get("description"):
+        return []
+    return ["%s: plugin.json's description differs from the marketplace's, the source" % where,
+            "%s: marketplace: %s" % (where, said(plugin.get("description"))),
+            "%s: %s: %s" % (where, path, said(manifest.get("description")))]
 
 
 def problems(data, local):
@@ -107,7 +145,8 @@ def problems(data, local):
             continue
         if source.get("source") != "git-subdir":
             out.append("%s: source.source is not 'git-subdir'" % where)
-        if not named or not url_ok(source.get("url"), tool, local):
+        url = named and url_ok(source.get("url"), tool, local)
+        if not url:
             out.append("%s: source.url is not the %s url for agentik-%s"
                        % (where, "file://" if local else "public",
                           "commons" if tool == SUITE else tool))
@@ -116,6 +155,9 @@ def problems(data, local):
             out.append("%s: source.path is not %r" % (where, path))
         if "version" in plugin:
             out.append("%s: version is set; plugin.json holds the one version" % where)
+        if url and source.get("path") == path and (local or tool == SUITE):
+            base = unquote(urlsplit(source["url"]).path) if local else HERE
+            out += described(plugin, where, base)
     return out
 
 

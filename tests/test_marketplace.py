@@ -5,10 +5,14 @@ scratch folder, less the `suite` entry, plus an overlay's further entries, which
 `--local` holds to the five's shape. The published file holds the five tools and
 suite (hq design/04 section 5), suite on commons' own url and `plugins/suite`.
 No entry holds a `version`: plugin.json is the one pin (packet m1, M1 to M7).
-Every overlay is the test's own; nothing reads the network."""
+Every overlay is the test's own; nothing reads the network. Under `--local`
+each entry's checkout holds a plugin.json whose description is the entry's,
+and the plain check holds this repo's own plugins to theirs (packet
+ux15-plugin-descs R1, R2): each fixture checkout is planted under the temp dir."""
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +35,25 @@ EXTRA = {"name": "extra", "description": "A made-up plugin.",
                     "url": "https://github.com/agentik-dev/agentik-extra.git"}}
 
 
+def plant(code, name, description, path="plugin"):
+    """A checkout of agentik-<name> under code whose plugin.json holds description;
+    None leaves the key out."""
+    folder = Path(code, "agentik-" + name, path, ".claude-plugin")
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = {"name": name, "version": "0.1.0"}
+    if description is not None:
+        manifest["description"] = description
+    (folder / "plugin.json").write_text(json.dumps(manifest))
+    return folder / "plugin.json"
+
+
+def plant_all(code, plugins):
+    """A matching checkout for every entry but suite."""
+    for p in plugins:
+        if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"] != "suite":
+            plant(code, p["name"], p.get("description"))
+
+
 def check(*args, cwd=ROOT):
     p = subprocess.run([str(CHECK), *args], capture_output=True, text=True, cwd=cwd)
     return p.returncode, p.stdout, p.stderr
@@ -40,6 +63,7 @@ class MarketplaceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = json.loads(FILE.read_text())
+        self.code = os.path.join(self.tmp.name, "code dir")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -64,11 +88,13 @@ class MarketplaceTest(unittest.TestCase):
         self.assertTrue(out.endswith(", 6 plugins, valid\n"), out)
 
     def on_file_urls(self):
-        """The five, on file:// urls, as `make local-marketplace` writes them."""
+        """The five, on file:// urls, as `make local-marketplace` writes them,
+        each on a planted checkout whose plugin.json matches."""
         data = copy.deepcopy(self.data)
         data["plugins"] = [p for p in data["plugins"] if p["name"] != "suite"]
         for p in data["plugins"]:
-            p["source"]["url"] = Path("/code dir", "agentik-" + p["name"]).as_uri()
+            p["source"]["url"] = Path(self.code, "agentik-" + p["name"]).as_uri()
+        plant_all(self.code, data["plugins"])
         return data
 
     def test_the_suite_entry_each_break_is_one_line(self):
@@ -95,7 +121,7 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith(", 5 plugins, valid\n"), out)
         entry = copy.deepcopy(self.data["plugins"][at])
-        entry["source"]["url"] = Path("/code dir", "agentik-suite").as_uri()
+        entry["source"]["url"] = Path(self.code, "agentik-suite").as_uri()
         data["plugins"].append(entry)
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, out), (1, ""))
@@ -162,7 +188,8 @@ class MarketplaceTest(unittest.TestCase):
         data["plugins"].append({
             "name": "extra", "description": "A made-up plugin.",
             "source": {"source": "git-subdir", "path": "plugin",
-                       "url": Path("/code dir", "agentik-extra").as_uri()}})
+                       "url": Path(self.code, "agentik-extra").as_uri()}})
+        plant(self.code, "extra", "A made-up plugin.")
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith(", 6 plugins, valid\n"), out)
@@ -205,6 +232,7 @@ class MarketplaceTest(unittest.TestCase):
         owner's overlay never among them."""
         out = os.path.join(self.tmp.name, "market")
         code_dir = os.path.join(self.tmp.name, "code")
+        plant_all(code_dir, self.data["plugins"])
         p = subprocess.run(["make", "-s", "-C", str(ROOT), "local-marketplace",
                             "AGENTIK_MARKETPLACE_DIR=" + out, "AGENTIK_CODE=" + code_dir,
                             "AGENTIK_MARKETPLACE_OVERLAY=" + overlay],
@@ -230,6 +258,7 @@ class MarketplaceTest(unittest.TestCase):
                      "source": "git-subdir", "path": "plugin",
                      "url": "https://github.com/agentik-dev/agentik-extra.git"},
                  "description": "A made-up plugin whose repo is not public."}
+        plant(os.path.join(self.tmp.name, "code"), "extra", extra["description"])
         p, path, code_dir = self.make_local(self.write({"plugins": [extra]}, "overlay.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue(p.stdout.endswith(", 6 plugins, valid\n"), p.stdout)
@@ -304,6 +333,7 @@ class NoEntryVersionTest(unittest.TestCase):
         self.bare = json.loads(FILE.read_text())
         for plugin in self.bare["plugins"]:
             plugin.pop("version", None)
+        self.code = os.path.join(self.tmp.name, "code")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -317,7 +347,8 @@ class NoEntryVersionTest(unittest.TestCase):
         data = json.loads(json.dumps(self.bare))
         data["plugins"] = [p for p in data["plugins"] if p["name"] != "suite"]
         for plugin in data["plugins"]:
-            plugin["source"]["url"] = "file:///code/agentik-%s" % plugin["name"]
+            plugin["source"]["url"] = Path(self.code, "agentik-" + plugin["name"]).as_uri()
+        plant_all(self.code, data["plugins"])
         return data
 
     def test_m1_no_committed_entry_holds_a_version(self):
@@ -346,7 +377,8 @@ class NoEntryVersionTest(unittest.TestCase):
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, err), (0, ""))
         data["plugins"].append(dict(EXTRA, version="0.1.0", source=dict(
-            EXTRA["source"], url="file:///code/agentik-extra")))
+            EXTRA["source"], url=Path(self.code, "agentik-extra").as_uri())))
+        plant(self.code, "extra", EXTRA["description"])
         code, out, err = check("--local", self.write(data))
         self.assertEqual(code, 1)
         self.assertEqual(err.count("\n"), 1, err)
@@ -357,6 +389,7 @@ class NoEntryVersionTest(unittest.TestCase):
         overlay = self.write({"plugins": [dict(EXTRA, version="0.1.0")]}, "overlay.json")
         out = os.path.join(self.tmp.name, "out", ".claude-plugin", "marketplace.json")
         os.makedirs(os.path.dirname(out))
+        plant_all(self.code, json.loads(FILE.read_text())["plugins"] + [EXTRA])
         p = subprocess.run([sys.executable, str(LOCAL), published,
                             os.path.join(self.tmp.name, "code"), overlay, out],
                            capture_output=True, text=True, cwd=ROOT)
@@ -387,6 +420,126 @@ class NoEntryVersionTest(unittest.TestCase):
         self.assertNotIn("left at the", probe)
         self.assertIn("Every `version` is plugin.json's",
                       " ".join((ROOT / "scripts" / "marketplace-check").read_text().split()))
+
+
+class DescriptionTest(unittest.TestCase):
+    """Packet ux15-plugin-descs: the marketplace's description is the source. R1:
+    `--local` holds each checkout's plugin.json to it; R2: the plain check holds
+    the plugins this repo holds to theirs in the published file."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = json.loads(FILE.read_text())
+        self.code = os.path.join(self.tmp.name, "code")
+        self.five = [p for p in self.data["plugins"] if p["name"] != "suite"]
+        for p in self.five:
+            p["source"]["url"] = Path(self.code, "agentik-" + p["name"]).as_uri()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check_local(self):
+        path = os.path.join(self.tmp.name, "m.json")
+        Path(path).write_text(json.dumps(dict(self.data, plugins=self.five)))
+        return check("--local", path)
+
+    def test_r1_matching_checkouts_pass(self):
+        plant_all(self.code, self.five)
+        code, out, err = self.check_local()
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith(", 5 plugins, valid\n"), out)
+
+    def test_r1_a_drifted_plugin_json_fails_naming_it_and_both_texts(self):
+        plant_all(self.code, self.five)
+        at = [p["name"] for p in self.five].index("relay")
+        manifest = plant(self.code, "relay", "Resume a stopped run with /relay:resume")
+        code, out, err = self.check_local()
+        self.assertEqual((code, out), (1, ""))
+        lines = err.splitlines()
+        self.assertEqual(len(lines), 3, err)
+        where = "plugins[%d] (relay): " % at
+        self.assertTrue(all(where in line for line in lines), err)
+        self.assertIn("description differs from the marketplace's", lines[0])
+        self.assertTrue(lines[1].endswith(
+            "marketplace: %s" % json.dumps(self.five[at]["description"])), err)
+        self.assertTrue(lines[2].endswith(
+            "%s: %s" % (manifest, json.dumps("Resume a stopped run with /relay:resume"))), err)
+        plant(self.code, "relay", None)  # no description at all is a drift too
+        code, _, err = self.check_local()
+        self.assertEqual(code, 1)
+        self.assertTrue(err.splitlines()[2].endswith(": (none)"), err)
+
+    def test_r1_a_missing_checkout_fails_with_its_own_line(self):
+        plant_all(self.code, [p for p in self.five if p["name"] != "agents"])
+        at = [p["name"] for p in self.five].index("agents")
+        code, out, err = self.check_local()
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn("plugins[%d] (agents): no checkout at %s"
+                      % (at, Path(self.code, "agentik-agents")), err)
+
+    def test_r1_an_unreadable_plugin_json_fails_with_its_own_line(self):
+        plant_all(self.code, self.five)
+        manifest = Path(self.code, "agentik-session", "plugin", ".claude-plugin", "plugin.json")
+        for text, said in (("{", "is not JSON"), ("[]", "is not an object")):
+            manifest.write_text(text)
+            code, out, err = self.check_local()
+            self.assertEqual((code, out), (1, ""), text)
+            self.assertEqual(len(err.splitlines()), 1, err)
+            self.assertIn("plugins[0] (session): %s %s" % (manifest, said), err)
+        manifest.unlink()
+        code, out, err = self.check_local()
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn("plugins[0] (session): cannot read %s" % manifest, err)
+
+    def copy_of_commons(self):
+        """This repo's check, its published file and its own plugins' manifests, in a
+        temp folder."""
+        repo = Path(self.tmp.name, "commons")
+        for rel in ("scripts/marketplace-check", ".claude-plugin/marketplace.json"):
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, repo / rel)
+        for manifest in ROOT.glob("plugins/*/.claude-plugin/plugin.json"):
+            rel = manifest.relative_to(ROOT)
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(manifest, repo / rel)
+        return repo
+
+    def run_copy(self, repo):
+        p = subprocess.run([sys.executable, str(repo / "scripts" / "marketplace-check")],
+                           capture_output=True, text=True, cwd=repo)
+        return p.returncode, p.stdout, p.stderr
+
+    def test_r2_the_committed_suite_matches_its_entry(self):
+        entry = next(p for p in self.data["plugins"] if p["name"] == "suite")
+        manifest = json.loads((ROOT / "plugins/suite/.claude-plugin/plugin.json").read_text())
+        self.assertEqual(manifest["description"], entry["description"])
+
+    def test_r2_a_drifted_commons_plugin_fails_the_plain_check(self):
+        repo = self.copy_of_commons()
+        self.assertEqual(self.run_copy(repo)[0], 0)
+        manifest = repo / "plugins/suite/.claude-plugin/plugin.json"
+        data = json.loads(manifest.read_text())
+        data["description"] = "The suite in one install."
+        manifest.write_text(json.dumps(data))
+        code, out, err = self.run_copy(repo)
+        self.assertEqual((code, out), (1, ""))
+        lines = err.splitlines()
+        self.assertEqual(len(lines), 3, err)
+        self.assertTrue(all("plugins[5] (suite): " in line for line in lines), err)
+        self.assertTrue(lines[2].endswith(json.dumps("The suite in one install.")), err)
+        # a fixture published file in a temp folder is held to this repo's plugins
+        published = json.loads(FILE.read_text())
+        published["plugins"][5]["description"] = "Something else."
+        path = os.path.join(self.tmp.name, "m.json")
+        Path(path).write_text(json.dumps(published))
+        code, _, err = check(path)
+        self.assertEqual(code, 1)
+        self.assertIn("plugins[5] (suite): plugin.json's description differs", err)
+        shutil.rmtree(repo / "plugins")
+        code, _, err = self.run_copy(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("plugins[5] (suite): cannot read ", err)
 
 
 if __name__ == "__main__":

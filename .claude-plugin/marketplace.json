@@ -20,7 +20,7 @@
         "url": "https://github.com/agentik-dev/agentik-decisions.git",
         "path": "plugin"
       },
-      "description": "Verbs over one sectioned DECISIONS.md per repo: show, find, new, ask, answer and render, plus doctor and backlog. A repo owns its ledger; the plugin carries no data."
+      "description": "Keeps a repo's decisions in one DECISIONS.md: show, find and add entries, ask the owner and record answers, and render them into each CLAUDE.md; the file stays in the repo, the plugin holds no data."
     },
     {
       "name": "respeak",
@@ -29,7 +29,7 @@
         "url": "https://github.com/agentik-dev/agentik-respeak.git",
         "path": "plugin"
       },
-      "description": "A narrator for agent work: a translator agent and one skill render human-facing narratives in ELI5, BLUF or technical mode, in a layered tone."
+      "description": "Explains agent work in plain language: a translator agent and one skill write it up simply (ELI5), bottom line first (BLUF) or in technical detail."
     },
     {
       "name": "relay",
@@ -56,7 +56,7 @@
         "url": "https://github.com/agentik-dev/agentik-commons.git",
         "path": "plugins/suite"
       },
-      "description": "The suite in one install: the default set, session, decisions and agents, which Claude Code installs and enables with it, and the command that manages it."
+      "description": "Installs session, decisions and agents in one step, as dependencies Claude Code installs and enables with it, and adds the agentik-suite command that manages them."
     }
   ]
 }
