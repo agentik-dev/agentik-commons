@@ -452,6 +452,31 @@ class InitTest(Home):
             if there:
                 self.assertEqual(os.listdir(d), [], shape)
 
+    def test_28_a_sigterm_while_git_init_runs(self):
+        """Packet ci1-init-undo R3: a child `init` sent SIGTERM while a stub `git init` sleeps
+        leaves no stage beside DIR and exits 143; in process, the handler before is back after."""
+        import signal
+        import time
+        mark = os.path.join(self.stubs, "started")
+        self.stub("slow/git", "#!/bin/sh\ncase $1 in init) : > '%s'; exec sleep 30 ;; esac\nexit 0\n"
+                  % mark)
+        env = self.env(PATH="%s:%s" % (os.path.join(self.stubs, "slow"), self.env()["PATH"]))
+        p = subprocess.Popen([str(LAUNCHER), "init", "--kind", "hq", "pear-hq"], cwd=self.T, env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        end = time.monotonic() + 30
+        while not os.path.exists(mark) and p.poll() is None and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(mark), "the stub git never started")
+        p.send_signal(signal.SIGTERM)  # this test's own child, by its pid
+        out, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 143, err)
+        self.assertEqual(os.listdir(self.T), [])
+        before = signal.getsignal(signal.SIGTERM)
+        code, out, err = self.inproc("init", "--kind", "hq", self.at("pear-hq"))
+        self.assertEqual(code, 0, err)
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ another program put there, which init never removes.
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 
@@ -229,7 +230,26 @@ def _stage_name(path):
     return ".%s.init-%d." % (os.path.basename(path)[:NAME_CUT], os.getpid())
 
 
-def _write(cmd, source, listed, path, parent, there, kept, git, slots, parent_shown):
+def _term(signum, frame):
+    """SIGTERM while init writes (ci1-init-undo R3): raised inside the process, so the undo runs,
+    a second one ignored while it does; the exit is 143."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
+def _write(*args):
+    """`_staged` with SIGTERM turned into its undo, the handler before restored after (R3)."""
+    try:
+        saved = signal.signal(signal.SIGTERM, _term)
+    except ValueError:  # not the main thread: the default handler stays
+        return _staged(*args)
+    try:
+        return _staged(*args)
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if saved is None else saved)
+
+
+def _staged(cmd, source, listed, path, parent, there, kept, git, slots, parent_shown):
     """R5: the tree staged beside DIR, then moved in; None when done, git's text when git init
     failed. An OSError is exit 1 with DIR as it was; any other exception, an interrupt among them,
     is undone the same way and raised again (ci1-init-undo R2)."""
