@@ -20,7 +20,8 @@ SYSTEM = "/usr/bin:/bin"
 # a stub prints its own name, then each arg between brackets, then exits with {code}
 STUB = '#!/bin/sh\nprintf "%s" "${{0##*/}}"\nfor a in "$@"; do printf "[%s]" "$a"; done\necho\nexit {code}\n'
 SOURCE = re.search(r'^SOURCE = "([^"]+)"$', PLAN.read_text(), re.M).group(1)
-NEXT = "next: git clone https://github.com/%s && agentik-commons/setup" % SOURCE
+ENTRY = "agentik-dev/agentik-harness"
+NEXT = "next: git clone https://github.com/%s && agentik-harness/setup" % ENTRY
 USAGE = "usage: agentik [<verb or tool> [args...]] | agentik help [<verb or tool>] | agentik --version"
 
 
@@ -121,15 +122,15 @@ class DoorTest(unittest.TestCase):
         # the next: line, pasted into a shell in any folder: a stub git that makes the clone
         with open(os.path.join(self.stubs, "git"), "w") as fh:
             fh.write('#!/bin/sh\n[ "$1 $2" = "clone https://github.com/%s" ] || exit 9\n'
-                     'mkdir agentik-commons && printf "#!/bin/sh\\nexit 0\\n" > agentik-commons/setup\n'
-                     'chmod +x agentik-commons/setup\n' % SOURCE)
+                     'mkdir agentik-harness && printf "#!/bin/sh\\nexit 0\\n" > agentik-harness/setup\n'
+                     'chmod +x agentik-harness/setup\n' % ENTRY)
         os.chmod(os.path.join(self.stubs, "git"), 0o755)
         work = os.path.join(self.home, "anywhere")
         os.mkdir(work)
         p = subprocess.run(["sh", "-c", NEXT[len("next: "):]], cwd=work, capture_output=True, text=True,
                            env={"HOME": self.home, "PATH": "%s:%s" % (self.stubs, SYSTEM)}, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertTrue(os.path.isfile(os.path.join(work, "agentik-commons", "setup")))
+        self.assertTrue(os.path.isfile(os.path.join(work, "agentik-harness", "setup")))
 
     # acceptance 7
     def test_7_no_suite_the_doors_own_answers(self):
@@ -138,7 +139,7 @@ class DoorTest(unittest.TestCase):
             self.assertEqual((code, err), (0, NEXT + "\n"), args)
             self.assertTrue(out.startswith(USAGE + "\n"), args)
             self.assertIn("no agentik-* tool on PATH", out)
-        self.assertEqual(self.run_door("--version"), (0, "agentik 0.3.1 (no suite installed)\n", ""))
+        self.assertEqual(self.run_door("--version"), (0, "agentik 0.4.0 (no suite installed)\n", ""))
         for args in (("--json",), ("--version", "--json"), ("-q", "x"), ("help", "--json"),
                      ("help", "x", "y")):
             self.assertEqual(self.run_door(*args), (2, "", USAGE + "\n"), args)
@@ -167,7 +168,7 @@ class DoorTest(unittest.TestCase):
         self.assertTrue(os.access(copy, os.X_OK))
         self.assertEqual(subprocess.run(["sh", "-n", str(DOOR)]).returncode, 0)
         self.assertLess(len(data.splitlines()), 120)  # R6, raised at review 1
-        self.assertRegex(data.decode("ascii"), r"(?m)^VERSION=0\.3\.1$")
+        self.assertRegex(data.decode("ascii"), r"(?m)^VERSION=0\.4\.0$")
         self.assertFalse(re.search(rb"[^\t\n\x20-\x7e]", data), "an escape byte or a mark")
         # the copy dispatches from its own folder: the suite beside it is on PATH there
         code, out, _ = self.run_door("--help", path="%s:%s" % (SUITE_BIN, SYSTEM), door=copy)
@@ -247,6 +248,33 @@ class DoorTest(unittest.TestCase):
         code, out, _ = self.run_door(path="%s:%s" % (self.stubs, SYSTEM), door=door)
         rows = [line.split(None, 1) for line in out.splitlines() if line.startswith("  ")]
         self.assertEqual(rows, [["y", os.path.join(self.stubs, "agentik-y")], ["x", "that folder"]])
+
+    def test_harness_is_preferred_over_suite_with_fallback(self):
+        self.stub("agentik-harness", code=4)
+        self.stub("agentik-suite", code=5)
+        self.stub("agentik-x", code=6)
+        # bare, flags, help fallback, and unknown verbs go to agentik-harness first
+        self.assertEqual(self.run_door(), (4, "agentik-harness\n", ""))
+        for args in (("--version",), ("--help",), ("help",), ("help", "doctor"), ("doctor",),
+                     ("status", "--json"), ("setup", "--dry-run"), ("Config",), ("--json",)):
+            want = "agentik-harness" + "".join("[%s]" % a for a in args) + "\n"
+            self.assertEqual(self.run_door(*args), (4, want, ""), args)
+        # named tools still win, including explicit `suite` and `harness`
+        self.assertEqual(self.run_door("x", "a"), (6, "agentik-x[a]\n", ""))
+        self.assertEqual(self.run_door("help", "x"), (6, "agentik-x[--help]\n", ""))
+        self.assertEqual(self.run_door("suite", "doctor"), (5, "agentik-suite[doctor]\n", ""))
+        self.assertEqual(self.run_door("help", "suite"), (5, "agentik-suite[--help]\n", ""))
+        self.assertEqual(self.run_door("harness", "statusline"), (4, "agentik-harness[statusline]\n", ""))
+        self.assertEqual(self.run_door("help", "harness"), (4, "agentik-harness[--help]\n", ""))
+        # agentik-harness beside the door beats agentik-suite on PATH
+        folder, door = self.placed()
+        self.stub("agentik-harness", code=8, folder=folder)
+        os.unlink(os.path.join(self.stubs, "agentik-harness"))
+        self.assertEqual(self.run_door("doctor", door=door), (8, "agentik-harness[doctor]\n", ""))
+        # removing agentik-harness falls back cleanly to agentik-suite
+        os.unlink(os.path.join(folder, "agentik-harness"))
+        self.assertEqual(self.run_door("doctor", door=door), (5, "agentik-suite[doctor]\n", ""))
+        self.assertEqual(self.run_door(door=door), (5, "agentik-suite\n", ""))
 
     def test_the_guides_rows(self):
         guide = (ROOT / "GUIDE.md").read_text()

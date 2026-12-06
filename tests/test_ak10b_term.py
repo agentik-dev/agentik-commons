@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SYNC = ROOT / "scripts" / "sync"
 SUITE_LIB = ROOT / "plugins" / "suite" / "lib"
-WRITER = SUITE_LIB / "agentik_suite"
+WRITER = ROOT / "lib" / "agentik_term"
 PKG = "plugin/lib/agentik_term"
 COPIES = ["scripts/agentik", "scripts/hygiene", "scripts/recordlint", "scripts/readme-top",
           "scripts/bounded", "scripts/plugin-version-check", "scripts/plugin-description-bytes"]
@@ -107,7 +107,7 @@ t.error("demo.hello", next_="agentik demo doctor", who="a refusal")
     def probe(self):
         home = self.top / "home"
         home.mkdir(exist_ok=True)
-        return subprocess.run([PYTHON, "-I", "-c", self.PROBE, str(self.lib), str(ROOT / "plugins")],
+        return subprocess.run([PYTHON, "-I", "-c", self.PROBE, str(self.lib), str(ROOT)],
                               capture_output=True, text=True, cwd=str(home),
                               env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
 
@@ -166,13 +166,13 @@ class R4(Tree):
     def test_r4_a_seed_id_commons_lacks_writes_nothing(self):
         # a copy of commons' sync and its sources, its messages.md lacking err.next
         fake = self.top / "commons copy"
-        for rel in ["scripts/sync", "bin/agentik", "scripts/agentik_install.py", "scripts/plugin-launcher",
-                    *[c for c in COPIES if c not in SOURCES], "plugins/suite/lib/agentik_suite/term.py",
-                    "plugins/suite/lib/agentik_suite/catalogue.py"]:
+        for rel in ["scripts/sync", "bin/agentik", "scripts/agentik_install.py", "scripts/agentik_records.py",
+                    "scripts/plugin-launcher", *[c for c in COPIES if c not in SOURCES],
+                    "lib/agentik_term/term.py", "lib/agentik_term/catalogue.py"]:
             (fake / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, fake / rel)
         text = (WRITER / "messages.md").read_text(encoding="utf-8")
-        (fake / "plugins/suite/lib/agentik_suite/messages.md").write_text(
+        (fake / "lib/agentik_term/messages.md").write_text(
             "".join(line for line in text.splitlines(True) if not line.startswith("- `err.next`")),
             encoding="utf-8")
         before = self.files()
@@ -180,6 +180,13 @@ class R4(Tree):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("err.next", err)
         self.assertEqual(self.files(), before)
+
+    def test_sync_has_no_plugins_suite_dependency(self):
+        self.assertNotIn("plugins/suite", SYNC.read_text(encoding="utf-8"))
+        for name in ("term.py", "catalogue.py"):
+            self.assertEqual((WRITER / name).read_bytes(), (SUITE_LIB / "agentik_suite" / name).read_bytes(), name)
+        self.assertTrue((WRITER / "__init__.py").is_file())
+        self.assertTrue((WRITER / "messages.md").is_file())
 
 
 class R3(Tree):
