@@ -15,8 +15,6 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "agentik_records.py"
 CASES = ROOT / "tests" / "records_cases.json"
-COPY = ROOT / "plugins" / "suite" / "lib" / "agentik_records.py"
-LAUNCHER = ROOT / "plugins" / "suite" / "bin" / "agentik-suite"
 MAIL = "builder" + "@" + "x.invalid"  # made up, and split so no line of this file is an address
 
 
@@ -191,103 +189,5 @@ class SyncTest(unittest.TestCase):
             self.assertEqual((p.returncode, p.stdout), (0, "own\n"), p.stderr)
 
 
-class SuiteTest(unittest.TestCase):
-    """R8: the suite's copy and `records` from the worktree's own launcher, each in a temp clone
-    with HOME a temp folder; the doctor's row left the doctor (packet dr2-doctor-machine R2)."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = os.path.realpath(tmp.name)
-        self.env = quiet_env(self.root)
-        self.env.update({"PATH": "/usr/bin:/bin", "XDG_CACHE_HOME": os.path.join(self.root, "cache")})
-        self.clone = os.path.join(self.root, "code", "widget")
-        repo(self.env, self.clone)
-
-    def suite(self, cwd, *args):
-        p = subprocess.run([str(LAUNCHER), *args], capture_output=True, text=True, env=self.env, cwd=cwd,
-                           timeout=60)
-        return p.returncode, p.stdout, p.stderr
-
-    def test_the_copy_is_byte_equal(self):
-        self.assertEqual(COPY.read_bytes(), SCRIPT.read_bytes())
-
-    def test_launcher_records_json_in_a_clone_and_its_worktree(self):
-        code, out, err = self.suite(self.clone, "records", "--json")
-        self.assertEqual((code, err), (0, ""))
-        got = json.loads(out)
-        self.assertEqual((got["schema"], got["state"], got["records"]), ("agentik.records/1", "own", self.clone))
-        tree = os.path.join(self.root, "code", "widget-b")
-        git(self.env, self.clone, "worktree", "add", "-q", tree, "-b", "b")
-        code, out, err = self.suite(tree, "records", "--json")
-        self.assertEqual((code, json.loads(out)["records"], json.loads(out)["repo"]), (0, tree, self.clone))
-        code, out2, err = self.suite(self.root, "records", "--json", tree)  # DIR names the folder
-        self.assertEqual(json.loads(out2), json.loads(out))
-
-    def test_launcher_records_plain_writes_nothing(self):
-        os.makedirs(os.path.join(self.root, "recs", "gadget"))
-        git(self.env, self.clone, "config", "--local", "agentik.records", os.path.join(self.root, "recs", "gadget"))
-        before = sorted(str(p) for p in Path(self.root).rglob("*") if "cache" not in p.parts)
-        code, out, err = self.suite(self.clone, "records")
-        self.assertEqual((code, err), (0, ""))
-        rows = out.splitlines()
-        self.assertEqual([r.split(":", 1)[0] for r in rows], ["repo", "records", "holder", "prefix", "state", "why"])
-        self.assertIn("state: broken", rows)
-        self.assertIn("records: none", rows)
-        self.assertTrue(rows[-1].startswith("why: agentik.records names a folder whose name"), rows[-1])
-        self.assertTrue(rows[-1].endswith("; agentik.records is " + os.path.join(self.root, "recs", "gadget")), rows[-1])
-        self.assertEqual(sorted(str(p) for p in Path(self.root).rglob("*") if "cache" not in p.parts), before)
-
-    def test_broken_names_the_key_and_its_values_cleaned(self):
-        """C4: the broken line names agentik.records and each value, an escape byte taken out."""
-        os.makedirs(os.path.join(self.root, "a", "widget"))
-        git(self.env, self.clone, "config", "--local", "agentik.records", os.path.join(self.root, "a", "widget"))
-        git(self.env, self.clone, "config", "--local", "--add", "agentik.records", "x\x1b[31m/widget")
-        code, out, err = self.suite(self.clone, "records")
-        self.assertEqual((code, err), (0, ""))
-        self.assertNotIn("\x1b", out)
-        self.assertEqual(out.splitlines()[-1], "why: this clone sets agentik.records more than once; agentik.records is "
-                         + os.path.join(self.root, "a", "widget") + ", x/widget")  # the whole CSI gone (sc17 R9)
-        code, rows = self.doctor_row(self.clone)
-        self.assertEqual(rows, [])  # the doctor reads the machine alone (dr2-doctor-machine R2)
-
-    def test_out_with_no_holder_says_nothing_is_committed(self):
-        os.makedirs(os.path.join(self.root, "recs", "widget"))
-        git(self.env, self.clone, "config", "--local", "agentik.records", os.path.join(self.root, "recs", "widget"))
-        code, out, err = self.suite(self.clone, "records")
-        self.assertIn("holder: none, so nothing is committed: no git repo holds the folder", out.splitlines())
-
-    def test_records_refusals(self):
-        loose = os.path.join(self.root, "loose")
-        os.mkdir(loose)
-        self.assertEqual(self.suite(loose, "records")[0], 2)
-        self.assertEqual(self.suite(self.clone, "records", "nowhere")[0], 2)
-        self.assertEqual(self.suite(self.clone, "records", ".", "again")[0], 2)
-
-    def doctor_row(self, cwd):
-        code, out, err = self.suite(cwd, "doctor", "--json")
-        suite = json.loads(out)["tools"][0]["checks"]
-        return code, [c for c in suite if c["name"] == "records"]
-
-    def state(self, cwd):
-        return json.loads(self.suite(cwd, "records", "--json")[1])["state"]
-
-    def test_doctor_row_by_state(self):
-        """dr2-doctor-machine R2: in each state `records` reads, the doctor gives no `records`
-        row and exits as it does in a folder of no repo; the state stays `records`' to print."""
-        loose = os.path.join(self.root, "loose")
-        os.mkdir(loose)
-        want = self.doctor_row(loose)
-        self.assertEqual(want[1], [])
-        self.assertEqual((self.state(self.clone), self.doctor_row(self.clone)), ("own", want))
-        Path(self.clone, ".hygiene-allow").write_text("records: out\n")
-        git(self.env, self.clone, "add", ".hygiene-allow")
-        git(self.env, self.clone, "commit", "-q", "-m", "declare")
-        self.assertEqual((self.state(self.clone), self.doctor_row(self.clone)), ("unset", want))
-        git(self.env, self.clone, "config", "--local", "agentik.records", "relative/widget")
-        self.assertEqual((self.state(self.clone), self.doctor_row(self.clone)), ("broken", want))
-        os.makedirs(os.path.join(self.root, "hq", "widget"))
-        git(self.env, self.clone, "config", "--local", "agentik.records", os.path.join(self.root, "hq", "widget"))
-        self.assertEqual((self.state(self.clone), self.doctor_row(self.clone)), ("out", want))
-        git(self.env, os.path.join(self.root, "hq"), "init", "-q", "-b", "main")
-        self.assertEqual((self.state(self.clone), self.doctor_row(self.clone)), ("out", want))
+if __name__ == "__main__":
+    unittest.main()

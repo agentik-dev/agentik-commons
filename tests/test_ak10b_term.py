@@ -17,7 +17,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SYNC = ROOT / "scripts" / "sync"
-SUITE_LIB = ROOT / "plugins" / "suite" / "lib"
 WRITER = ROOT / "lib" / "agentik_term"
 PKG = "plugin/lib/agentik_term"
 COPIES = ["scripts/agentik", "scripts/hygiene", "scripts/recordlint", "scripts/readme-top",
@@ -183,10 +182,9 @@ class R4(Tree):
 
     def test_sync_has_no_plugins_suite_dependency(self):
         self.assertNotIn("plugins/suite", SYNC.read_text(encoding="utf-8"))
-        for name in ("term.py", "catalogue.py"):
-            self.assertEqual((WRITER / name).read_bytes(), (SUITE_LIB / "agentik_suite" / name).read_bytes(), name)
-        self.assertTrue((WRITER / "__init__.py").is_file())
-        self.assertTrue((WRITER / "messages.md").is_file())
+        self.assertFalse((ROOT / "plugins" / "suite").exists())
+        for name in ("__init__.py", "term.py", "catalogue.py", "messages.md"):
+            self.assertTrue((WRITER / name).is_file(), name)
 
 
 class R3(Tree):

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""voice: the suite command's catalogue held to its voice (packet ak1a R5).
+"""voice: the base catalogue held to its voice (packet ak1a R5, hq design/45).
 
 Usage: voice [--check] [--catalogue FILE] [--config FILE] [--sidecar FILE]
 
 With no --check (`make voice`) it runs respeak's scanner,
 `respeak-measure.py <catalogue> --config <config> --fail-on warn`, and on its exit 0 writes the
 sidecar: one `shasum -a 256` line for the catalogue, its path from the repo root. The scanner is
-found by RESPEAK_ROOT (`$RESPEAK_ROOT/scripts/respeak-measure.py`), else under the root of the
-respeak plugin that stands, as the suite's finder says (`agentik_suite.sources`, row fk1-sources:
-the user file's `sources.respeak`, else the one installed copy of the user's own), never by a
-sibling checkout's path or a cache folder no entry names. It runs under this interpreter when that
-one imports yaml, else under /usr/bin/python3. With no scanner (respeak undecided, absent or not
-found) it exits 2 and writes nothing; on the scanner's failure it exits 1 and writes nothing.
+found by RESPEAK_ROOT (`$RESPEAK_ROOT/scripts/respeak-measure.py`), else from Claude Code's
+installed plugins manifest (`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/installed_plugins.json`)
+when exactly one installed `respeak@*` entry carries a readable string `installPath` holding
+`scripts/respeak-measure.py`, never by a sibling checkout's path or an unlisted cache folder.
+It runs under this interpreter when that one imports yaml, else under /usr/bin/python3. With no
+scanner (respeak undecided, absent or not found) it exits 2 and writes nothing; on the scanner's
+failure it exits 1 and writes nothing.
 
 With --check (`make check`, stdlib, no scanner) it compares the catalogue with the sidecar's line:
 exit 0 when they agree, 1 when they differ or the sidecar is absent, one stderr line naming
@@ -19,12 +20,13 @@ exit 0 when they agree, 1 when they differ or the sidecar is absent, one stderr 
 """
 import hashlib
 import importlib.util
+import json
 import os
 import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CATALOGUE = "plugins/suite/lib/agentik_suite/messages.md"
+CATALOGUE = "lib/agentik_term/messages.md"
 CONFIG = "design/voice/budgets.yaml"
 SIDECAR = "design/voice/checked.sha256"
 SCANNER = os.path.join("scripts", "respeak-measure.py")
@@ -36,27 +38,48 @@ def line_for(path):
         return "%s  %s\n" % (hashlib.sha256(fh.read()).hexdigest(), path)
 
 
+def _installed_respeak(env):
+    """(root, None) when installed_plugins.json names one respeak plugin, else (None, why)."""
+    claude_dir = env.get("CLAUDE_CONFIG_DIR") or os.path.join(env.get("HOME") or "", ".claude")
+    manifest = os.path.join(claude_dir, "plugins", "installed_plugins.json")
+    try:
+        with open(manifest, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return None, "respeak is absent"
+    except (OSError, ValueError):
+        return None, "installed_plugins.json cannot be read"
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    if not isinstance(plugins, dict):
+        return None, "respeak is absent"
+    matches = []
+    for key, entries in plugins.items():
+        if not (isinstance(key, str) and key.startswith("respeak@")):
+            continue
+        if isinstance(entries, list) and entries:
+            matches.append((key, entries[0]))
+    if not matches:
+        return None, "respeak is absent"
+    if len(matches) > 1:
+        return None, "respeak is undecided"
+    entry = matches[0][1]
+    root = entry.get("installPath") if isinstance(entry, dict) else None
+    if not (isinstance(root, str) and root and os.path.isdir(root)):
+        return None, "respeak installPath is not found"
+    return root, None
+
+
 def scanner(env):
     """(path, None) for the scanner, or (None, why) when there is none."""
     root = env.get("RESPEAK_ROOT")
     if root:
         path = os.path.join(root, SCANNER)
         return (path, None) if os.path.isfile(path) else (None, "RESPEAK_ROOT holds no %s" % SCANNER)
-    sys.path.insert(0, os.path.join(REPO, "plugins", "suite", "lib"))
-    from agentik_suite import settings, sources
-    try:
-        cwd = os.getcwd()
-    except OSError:
-        cwd = None
-    try:
-        row = sources.read(env, cwd, ["respeak"], more=False)[0]
-    except settings.Fault as f:
-        return None, "the suite's user file, line %d: %s" % (f.line, f.why)
-    if not row["found"]:
-        return None, "sources says respeak is %s" % (row["kind"] if row["kind"] in ("undecided", "absent")
-                                                     else "not found")
-    path = os.path.join(row["root"], SCANNER)
-    return (path, None) if os.path.isfile(path) else (None, "sources' respeak holds no %s" % SCANNER)
+    root, why = _installed_respeak(env)
+    if not root:
+        return None, why
+    path = os.path.join(root, SCANNER)
+    return (path, None) if os.path.isfile(path) else (None, "installed respeak holds no %s" % SCANNER)
 
 
 def interpreter():

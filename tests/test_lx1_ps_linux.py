@@ -1,12 +1,10 @@
 """Row lx1-ps-linux: the process list is read where `ps -axwwE` is refused, as procps refuses it.
 
-Stand-ins for `ps`, each first on a temp PATH or named to the module: PROCPS exits 1 with procps's
-own line on a word that holds `E` and, for `axwwe`, prints its listing and the probe line; BROKEN
-exits 1 with that line on both forms; PASS_ON refuses the first form the same way and passes the
-second to /bin/ps, so a live process is read through `axwwe`. Each logs its words. Every home is
-a temp HOME with a stub `claude` (test_ak4a_update's Home, test_ak4_remove's RHome); no test
-starts a real `claude`, reads the live home or writes outside its temp folder."""
-import json
+Stand-ins for `ps` named to scripts/agentik_install.py: PROCPS exits 1 with procps's own line on a
+word that holds `E` and, for `axwwe`, prints its listing and the probe line; BROKEN exits 1 with
+that line on both forms; PASS_ON refuses the first form the same way and passes the second to
+/bin/ps, so a live process is read through `axwwe`. Nothing here reads the live home or writes
+outside its temp folder."""
 import os
 import shlex
 import subprocess
@@ -17,9 +15,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_agentik_install import APPLE_PY, load_module  # noqa: E402
-from test_ak4_remove import RHome  # noqa: E402
-from test_ak4a_update import Base  # noqa: E402
+from test_agentik_install import load_module  # noqa: E402
 
 SAID = "error: unsupported option (BSD syntax)"
 REFUSE = '#!/bin/sh\necho "$*" >> %s\ncase "$*" in *E*) echo "%s" >&2; echo >&2; echo " usage" >&2; exit 1 ;; esac\n'
@@ -116,90 +112,6 @@ class Module(unittest.TestCase):
         text, why = self.mod.processes(ps)
         self.assertIsNone(why)
         self.assertEqual(self.words(), [FIRST])
-
-
-@unittest.skipUnless(os.access(APPLE_PY, os.X_OK), "no /usr/bin/python3 on this machine")
-class Suite(Base):
-    """update, remove, install-cli and the doctor in a temp HOME with a stand-in first on PATH."""
-
-    def home(self, listed=("murmur", "paint", "x"), name="h"):
-        h = RHome(os.path.join(self.tmp, name), listed)
-        h.install("murmur@agentik", "1.0.0", "1.1.0")
-        h.install("paint@agentik", "2.0.0", "2.1.0")
-        h.root = h.real_tool()
-        h.log = os.path.join(h.home, "ps.log")
-        return h
-
-    def stand_in(self, h, body):
-        h.ps_path = write(os.path.join(h.bin, "ps"), body)
-
-    def install_cli(self, h):
-        p = subprocess.run([os.path.join(h.root, "bin", "agentik-x"), "install-cli"], capture_output=True,
-                           text=True, env=h.env(), cwd=h.home, stdin=subprocess.DEVNULL, timeout=120)
-        return p.returncode, p.stdout, p.stderr
-
-    def test_7_procps_update_and_remove_print_their_plans(self):
-        h = self.home()
-        self.stand_in(h, procps(h.log, h.ps_text))
-        code, out, err = h.go("update", "--dry-run")
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("Update plan for", out)
-        code, out, err = h.go("remove", "--all", "--dry-run")
-        self.assertEqual(code, 0, out + err)
-        self.assertNotIn("held", out + err)
-        self.assertIn(SECOND, open(h.log).read().splitlines())
-
-    def test_8_procps_install_cli_prunes(self):
-        h = self.home()
-        self.stand_in(h, procps(h.log, h.ps_text))
-        share = os.path.join(h.home, ".local", "share", "agentik-x")
-        for n in range(4):
-            os.makedirs(os.path.join(share, "old%d" % n))
-            os.utime(os.path.join(share, "old%d" % n), (1000 + n, 1000 + n))
-        code, out, err = self.install_cli(h)
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("prune-trees: removed 2, kept 3 (0 live, the newest 3)", out.splitlines())
-        self.assertEqual(sorted(n for n in os.listdir(share) if n.startswith("old")), ["old2", "old3"])
-
-    def test_9_both_refused_update_and_remove_say_why(self):
-        h = self.home()
-        self.stand_in(h, broken(h.log))
-        why = "the process list cannot be read: %s exited 1: %s" % (h.ps_path, SAID)
-        for args, head in ((("update", "--dry-run"), "held install: "), (("remove", "--all", "--dry-run"), "held remove: ")):
-            code, out, err = h.go(*args)
-            self.assertEqual(code, 2, out + err)
-            lines = err.splitlines()
-            self.assertTrue(lines[0].endswith(head + why), err)
-            self.assertTrue(lines[1].startswith("next: "), err)
-            self.assertNotIn("once it has ended", err)
-            code, out, err = h.go(*(args + ("--json",)))
-            self.assertEqual(code, 2, out + err)
-            self.assertEqual(json.loads(out)["held"], why)
-
-    def test_10_both_refused_install_cli_says_why(self):
-        h = self.home()
-        self.stand_in(h, broken(h.log))
-        code, out, err = self.install_cli(h)
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("prune-trees: ps exited 1: %s; keeping every tree" % SAID, out.splitlines())
-
-    def test_11_the_doctor_warns_where_the_list_cannot_be_read(self):
-        h = self.home()
-        code, out, err = h.go("doctor", "--json")
-        suite = json.loads(out)["tools"][0]
-        self.assertNotIn("processes", [c["name"] for c in suite["checks"]])
-        self.stand_in(h, broken(h.log))
-        code, out, err = h.go("doctor", "--json")
-        suite = json.loads(out)["tools"][0]
-        rows = [c for c in suite["checks"] if c["name"] == "processes"]
-        self.assertEqual(len(rows), 1, out)
-        self.assertEqual(rows[0]["status"], "warn")
-        self.assertIn("%s exited 1: %s" % (h.ps_path, SAID), rows[0]["detail"])
-        self.assertIn("update and remove", rows[0]["detail"])
-        code, out, err = h.go("doctor")
-        row = [l for l in out.splitlines() if l.split()[:2] == ["warn", "processes"]]
-        self.assertEqual(len(row), 1, out)
-        self.assertTrue(row[0].endswith("~/bin/ps exited 1: " + SAID), out)
 
 
 if __name__ == "__main__":

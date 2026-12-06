@@ -397,5 +397,41 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(sync("--check", target)[2], sync(target)[2])
 
 
+class SyncModeTest(unittest.TestCase):
+    """R3 (packet hn1-help-next): `--check` compares only the owner's executable bit."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = os.path.join(os.path.realpath(tmp.name), "tool repo")
+        os.mkdir(self.repo)
+        subprocess.run(["git", "-C", self.repo, "init", "-q"], check=True)
+        manifest = Path(self.repo, "plugin", ".claude-plugin", "plugin.json")
+        manifest.parent.mkdir(parents=True)
+        Path(self.repo, "plugin", "lib").mkdir()
+        manifest.write_text(json.dumps({"name": "x", "version": "1.2.3"}))
+        self.assertEqual(sync(self.repo)[0], 0)
+        self.exe = Path(self.repo, "scripts", "hygiene")
+        self.plain = Path(self.repo, "plugin", "lib", "agentik_install.py")
+        self.assertEqual((self.exe.stat().st_mode & 0o777, self.plain.stat().st_mode & 0o777), (0o755, 0o644))
+
+    def test_the_group_bit_is_not_compared(self):
+        clean = (0, "sync: %s: every copy is commons'\n" % self.repo, "")
+        for exe, plain in ((0o775, 0o664), (0o700, 0o600), (0o755, 0o644)):
+            with self.subTest(exe=oct(exe), plain=oct(plain)):
+                self.exe.chmod(exe)
+                self.plain.chmod(plain)
+                self.assertEqual(sync("--check", self.repo), clean)
+
+    def test_the_executable_bit_is_compared(self):
+        self.exe.chmod(0o644)
+        self.plain.chmod(0o755)
+        self.assertEqual(sync("--check", self.repo),
+                         (1, "behind plugin/lib/agentik_install.py\nbehind scripts/hygiene\n", ""))
+        self.exe.chmod(0o675)
+        self.plain.chmod(0o644)
+        self.assertEqual(sync("--check", self.repo), (1, "behind scripts/hygiene\n", ""))
+
+
 if __name__ == "__main__":
     unittest.main()
