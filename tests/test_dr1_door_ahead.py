@@ -158,7 +158,7 @@ class OldDoorTest(Ahead):
         self.assertEqual(self.door_rows(text)[0], [], text)
         got = self.door_json(env)
         self.assertEqual(got, {"name": "door", "status": "ok", "remedy": None,
-                               "detail": "~/.local/bin/agentik is at version 0.3.1; this command's door is 0.3.1"})
+                               "detail": "~/.local/bin/agentik is at version 0.4.0; this command's door is 0.4.0"})
 
     def test_3_a_newer_door_ahead_reads_as_at_the_pin(self):
         self.place("9.0.0")
@@ -215,7 +215,7 @@ class NotNewerTest(Ahead):
         self.place("0.3.0")
         self.place("0.2.0", folder=self.bindir)
         code, text, got = self.pin_row(self.ahead_env(), "warn",
-                                       "~/old/agentik is at version 0.3.0, older than 0.3.1",
+                                       "~/old/agentik is at version 0.3.0, older than 0.4.0",
                                        "agentik install-cli")
         self.assertEqual(code, 0, text)
         self.assertNotIn("too old to pass a verb", text)  # R2 stands: 0.3.0 hands its verbs on
@@ -260,7 +260,7 @@ class UnreadAheadTest(Ahead):
         os.remove(self.door)
         got = self.door_json(self.ahead_env())
         self.assertEqual(got, {"name": "door", "status": "warn", "remedy": None,
-                               "detail": "~/old/agentik holds no version to compare: none there, 0.3.1 here"})
+                               "detail": "~/old/agentik holds no version to compare: none there, 0.4.0 here"})
 
     def foreign(self):
         path = os.path.join(self.old, "agentik")

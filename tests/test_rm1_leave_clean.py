@@ -29,7 +29,7 @@ OLD_HEAD = ("#!/bin/sh\n"
 OLD_LINKS = ("sess-old", "sess")
 SUITE_UNINSTALL = "claude plugin uninstall suite@agentik --keep-data"
 MARKET_REMOVE = "claude plugin marketplace remove agentik"
-CLONE = "next: git clone https://github.com/agentik-dev/agentik-commons && agentik-commons/setup"
+CLONE = "next: git clone https://github.com/agentik-dev/agentik-harness && agentik-harness/setup"
 SETUP = "#!/bin/sh\necho setup ran\n"
 CLOSE = "What remove took off, and what it kept:"
 
@@ -318,8 +318,21 @@ class DoorLine(unittest.TestCase):
                 self.assertEqual(line, "next: sh " + shown, args)
                 self.assertEqual(self.runs(line, where), (0, "setup ran\n"))
 
+    def test_a_harness_clone_here_and_in_clone(self):
+        clone = self.clone(os.path.join(self.tmp, "agentik-harness"))
+        for args in (("nosuch",), ("--help",)):
+            line = self.door(self.tmp, *args)
+            self.assertEqual(line, "next: %s/setup" % clone, args)
+            self.assertEqual(self.runs(line, self.tmp), (0, "setup ran\n"))
+        line = self.door(clone)
+        self.assertEqual(line, "next: %s/setup" % clone)
+        self.assertEqual(self.runs(line, clone), (0, "setup ran\n"))
+        # harness setup takes precedence over commons setup when both stand in cwd
+        self.clone(os.path.join(self.tmp, "agentik-commons"))
+        self.assertEqual(self.door(self.tmp), "next: %s/setup" % clone)
+
     def test_a_folder_with_no_setup_stands_in_the_way(self):
-        os.makedirs(os.path.join(self.tmp, "agentik-commons", "notes"))
+        os.makedirs(os.path.join(self.tmp, "agentik-harness", "notes"))
         for args in (("nosuch",), ("--help",)):
             p = subprocess.run([str(DOOR), *args], capture_output=True, text=True, env=self.env, cwd=self.tmp,
                                timeout=60)

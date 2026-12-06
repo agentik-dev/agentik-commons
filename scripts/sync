@@ -27,7 +27,7 @@
 # from it, the tool's own to edit, never listed. It touches nothing else and
 # never commits: the packet that runs it does, and bumps the plugin (GUIDE §7).
 # The same repo gets the writer the suite draws with, as the package plugin/lib/agentik_term/:
-# term.py and catalogue.py from plugins/suite/lib/agentik_suite/ and an __init__.py this
+# term.py and catalogue.py from lib/agentik_term/ and an __init__.py this
 # writes, all three listed; and, once, when absent, plugin/lib/agentik_term/messages.md, the
 # tool's own catalogue, seeded with each id term.py names and commons' text for it, never listed.
 # A plugin/ with no lib/ gets the set a repo with no plugin/ gets.
@@ -108,7 +108,7 @@ fi
 
 # The ids term.py names itself (Term.error's err.next), each with its line in commons' catalogue,
 # for a tool's own messages.md (packet ak10b-term R2); read before anything is written.
-writer=plugins/suite/lib/agentik_suite
+writer=lib/agentik_term
 term_ids="err.next"
 seed=
 if [ -n "$tool" ]; then
