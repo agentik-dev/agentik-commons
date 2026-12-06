@@ -205,6 +205,21 @@ On `Screen`, refusals (`render.Refusal.Card` in Go, `Term.refusal_card` in Pytho
 
 Every runnable command (`fix`, `then`, `ways`) and any standalone wrapped path stands on its own 4-space-indented line (`    <command>`) with **no `│` rail and no right border**, so triple-clicking copies a clean shell line that runs as printed. Off-TTY (`Plain`), `Refusal.Lines` emits the same structure without rail characters or SGR escapes.
 
+### 4.7 Front-door welcome and three-level help
+
+Multi-verb CLIs avoid dumping hundreds of lines of reference prose when invoked bare (`render.RenderWelcome`, `render.RenderHelpIndex`, and `render.StyleHelpPage` in Go):
+
+1. **Bare `<tool>` (front-door welcome, `stderr`, exit `2`)**:
+   - Reads local state only (such as configured contexts on this workstation, never dialing the network), fits `<= 12` lines at `60` to `100` columns, and exits `2` on `stderr` so scripts invoking `<tool>` with missing arguments still observe a usage refusal.
+   - Marks local state via `Glyphs.For(m)` (`●` in `TokenOK` with bold target names when configured, `·` in `TokenMuted` with a numbered quick-start walk when none exist yet, `?` in `TokenUnknown` when the local store cannot be read), keeps runnable commands uncut in `TokenAccent`, and ends with `Every command: <tool> help`.
+2. **Three-level help on `stdout`, exit `0` (cut from one canonical usage text)**:
+   - **Level 1 (`<tool> help`, `-h`, `--help`)**: scannable `<= 28`-line index opening with a banner rule, a `start here` walk, one `<tool> help <group>` row per command group listing its verbs, and pointers to `help flags`, `help all`, and `<tool> <command> --help`.
+   - **Level 2 (`<tool> help <group>` and `<tool> help flags`)**: the group's titled section rule followed by each verb's head and first description sentence verbatim, or the full `global` flags and `exit codes` reference.
+   - **Level 3 (`<tool> <verb> --help` and `<tool> help all`)**: one verb's complete stanza answered locally with zero socket/network I/O, or the complete unclipped reference manual (`help all`).
+3. **`Screen` vs `Plain` degradation**:
+   - Interactive `Screen` terminals render a bold `TokenTitle` banner with right-aligned `TokenMuted` version, `─` (`-` in `--ascii`) section rules, `TokenAccent` commands, `TokenInfo` flags, `TokenWarn` `<placeholders>`, and semantically tinted exit codes (`0` `TokenOK`, `1` `TokenBroken`, `2` `TokenWarn`, `3` `TokenUnknown`), obeying `Visible(Screen) == NO_COLOR` byte-for-byte.
+   - Non-TTY pipes (`<tool> help all | less`, `<tool> help | grep ...`) and `--plain` emit unornamented `Plain` text with zero rule chrome and zero ANSI escapes (`<tool> --color help all | less -R` opts into color explicitly).
+
 ---
 
 ## 5. Screen Prose Rules and Verification Gates
