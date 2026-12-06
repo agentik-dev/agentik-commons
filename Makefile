@@ -1,15 +1,17 @@
-# agentik-commons: the tools' shared ground. It builds no tool; it holds one
-# plugin, `suite`, in plugins/suite: the suite's default set and the
-# agentik-suite command that manages it (hq design/04 sections 5 and 11).
-# `make install` places that command with its own install-cli, under PREFIX
-# when it is set; `setup` at the root runs its setup. `make help` lists the
-# targets. No marketplace entry holds a `version`: each plugin.json is the one
-# pin, so nothing compares them.
+# agentik-commons: shared base library, linters, conventions, front door, and
+# marketplace for the agentik suite (hq design/45). It ships no plugin or
+# installer of its own; agentik-harness owns ./setup and the multi-host control
+# plane. `make install` places the `agentik` door (never downgrading a newer
+# copy) and a compatibility shim at `agentik-suite` forwarding to
+# `agentik-harness` (ends 2026-12-31). `make help` lists the targets. No
+# marketplace entry holds a `version`: each plugin.json is the one pin, so
+# nothing compares them.
 
 REPO := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 AGENTIK_CODE ?= $(patsubst %/,%,$(dir $(REPO)))
 AGENTIK_MARKETPLACE_DIR ?= $(HOME)/.local/share/agentik/marketplace
 AGENTIK_MARKETPLACE_OVERLAY ?= $(HOME)/.config/agentik/marketplace-local.json
+PREFIX ?= $(HOME)/.local
 PYTHON ?= python3
 FRONT_DOOR_MAX_LINES := 120
 
@@ -23,7 +25,6 @@ test:
 lint:
 	sh -n bin/agentik
 	sh -n scripts/sync
-	sh -n setup
 	scripts/readme-top
 	@n=$$(wc -l < bin/agentik); [ "$$n" -lt $(FRONT_DOOR_MAX_LINES) ] || \
 		{ echo "bin/agentik: $$n lines, the bound is under $(FRONT_DOOR_MAX_LINES)" >&2; exit 1; }
@@ -39,10 +40,10 @@ recordlint:
 marketplace-check:
 	scripts/marketplace-check
 
-# The suite command's catalogue against its voice (packet ak1a R5): `voice` runs the voice
-# scanner (scripts/voice says where it finds one) and, on its pass, writes
-# design/voice/checked.sha256; it is not in `check`, which runs `voice-check`, a stdlib compare
-# of the catalogue with that line.
+# The base catalogue against its voice (packet ak1a R5, hq design/45): `voice`
+# runs the voice scanner (scripts/voice says where it finds one) and, on its
+# pass, writes design/voice/checked.sha256; `check` runs `voice-check`, a
+# stdlib compare of lib/agentik_term/messages.md with that line.
 voice:
 	$(PYTHON) scripts/voice
 
@@ -58,21 +59,31 @@ local-marketplace:
 		"$(AGENTIK_MARKETPLACE_OVERLAY)" "$(AGENTIK_MARKETPLACE_DIR)/.claude-plugin/marketplace.json"
 	scripts/marketplace-check --local "$(AGENTIK_MARKETPLACE_DIR)/.claude-plugin/marketplace.json"
 
-# The suite's command on the terminal's PATH, under PREFIX when it is set, else ~/.local
-# (packet ak2b R7). It writes the real HOME, so no test or gate runs it; one runs `make -n`.
+# Places `agentik` (forward-only, never downgrading a newer door) and a POSIX
+# `sh` compatibility shim at `agentik-suite` forwarding to `agentik-harness`
+# (ends 2026-12-31) under $(PREFIX)/bin.
 install:
-	plugins/suite/bin/agentik-suite install-cli$(if $(PREFIX), --prefix "$(PREFIX)")
+	@mkdir -p "$(PREFIX)/bin"
+	@$(PYTHON) -c 'import os, sys; sys.path.insert(0, "scripts"); import agentik_install as a; dst = os.path.join(sys.argv[1], "bin", "agentik"); note = a._door(dst, "bin/agentik"); note and print(note)' "$(PREFIX)"
+	@tmp="$(PREFIX)/bin/.agentik-suite.$$$$.tmp"; \
+		printf '%s\n' \
+			'#!/bin/sh' \
+			'# agentik-suite compatibility shim (ends 2026-12-31): forwards to agentik-harness.' \
+			'case $$0 in -*/*) h=./$${0%/*}/agentik-harness ;; */*) h=$${0%/*}/agentik-harness ;; *) h= ;; esac' \
+			'[ -n "$$h" ] && [ -f "$$h" ] && [ -x "$$h" ] && exec "$$h" "$$@"' \
+			'exec agentik-harness "$$@"' \
+			> "$$tmp" && chmod 755 "$$tmp" && mv -f "$$tmp" "$(PREFIX)/bin/agentik-suite"
 
 help:
 	@echo 'make check              test, lint, hygiene, recordlint, marketplace-check and voice-check'
 	@echo 'make test               the stdlib unittest suite'
-	@echo 'make lint               sh -n on the front door, sync and setup, the front door line bound, the README top'
+	@echo 'make lint               sh -n on the front door and sync, the front door line bound, the README top'
 	@echo 'make hygiene            the hygiene scan of this repo'
 	@echo 'make recordlint         HANDOFF.md and NICE_TO_HAVE.md against their tables'
-	@echo 'make marketplace-check  the shape of .claude-plugin/marketplace.json, and suite'"'"'s plugin.json description against its entry'
-	@echo 'make voice              the suite command'"'"'s catalogue through the voice scanner, then its sidecar'
-	@echo 'make voice-check        the catalogue against design/voice/checked.sha256 (in check)'
+	@echo 'make marketplace-check  the shape of .claude-plugin/marketplace.json'
+	@echo 'make voice              the base catalogue through the voice scanner, then its sidecar'
+	@echo 'make voice-check        the base catalogue against design/voice/checked.sha256 (in check)'
 	@echo 'make local-marketplace  the marketplace with file:// urls into AGENTIK_MARKETPLACE_DIR,'
 	@echo '                        plus the entries of AGENTIK_MARKETPLACE_OVERLAY when present'
-	@echo 'make install            the agentik-suite command and the agentik door, by its install-cli,'
-	@echo '                        under PREFIX when set, else ~/.local'
+	@echo 'make install            the agentik front door (forward-only) and agentik-suite compatibility shim,'
+	@echo '                        under PREFIX (default ~/.local)'

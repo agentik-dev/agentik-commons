@@ -1,3 +1,0 @@
-# What this repo is to the agentik suite. `agentik config suite` shows it.
-suite:
-  kind: hq

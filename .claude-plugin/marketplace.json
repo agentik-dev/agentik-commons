@@ -11,7 +11,7 @@
         "url": "https://github.com/agentik-dev/agentik-session.git",
         "path": "plugin"
       },
-      "description": "A budget each Claude Code session can see: a meter over context and turns, a checkpoint at 80%, one resolved configuration per session that other plugins can read, and a doctor that checks the setup."
+      "description": "Profiles for Claude Code sittings: one resolved configuration per session, offered to the plugins that depend on it, and a doctor that checks the setup."
     },
     {
       "name": "decisions",
@@ -38,7 +38,7 @@
         "url": "https://github.com/agentik-dev/agentik-relay.git",
         "path": "plugin"
       },
-      "description": "Runs a queue of written tasks unattended, one branch, one session a task: resume, status, plan, gate, report and doctor over the relay binary, plus the guards: one commit per act, no remote writes."
+      "description": "Resume a stopped sitting with /relay:resume; status, plan, gate, report and doctor over the relay binary, plus the guards: one commit per act, no remote writes."
     },
     {
       "name": "agents",
@@ -48,15 +48,6 @@
         "path": "plugin"
       },
       "description": "See every agent on this computer, run a session's routine subagents on a local model through a loopback router, and write a repo's records from a hand-back."
-    },
-    {
-      "name": "suite",
-      "source": {
-        "source": "git-subdir",
-        "url": "https://github.com/agentik-dev/agentik-commons.git",
-        "path": "plugins/suite"
-      },
-      "description": "Installs session, decisions and agents in one step, as dependencies Claude Code installs and enables with it, and adds the agentik-suite command that manages them."
     }
   ]
 }

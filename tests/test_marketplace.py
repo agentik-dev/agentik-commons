@@ -1,18 +1,15 @@
-"""The `agentik` marketplace (agentik-r1 5.2): the committed file passes
+"""The `agentik` marketplace (agentik-r1 5.2, design/45): the committed file passes
 scripts/marketplace-check, each broken shape exits 1, usage exits 2, and
 `make local-marketplace` writes the same entries with file:// urls into a
-scratch folder, less the `suite` entry, plus an overlay's further entries, which
-`--local` holds to the five's shape. The published file holds the five tools and
-suite (hq design/04 section 5), suite on commons' own url and `plugins/suite`.
-No entry holds a `version`: plugin.json is the one pin (packet m1, M1 to M7).
-Every overlay is the test's own; nothing reads the network. Under `--local`
-each entry's checkout holds a plugin.json whose description is the entry's,
-and the plain check holds this repo's own plugins to theirs (packet
-ux15-plugin-descs R1, R2): each fixture checkout is planted under the temp dir."""
+scratch folder, plus an overlay's further entries, which `--local` holds to the
+five's shape. The published file holds the five public tools. No entry holds a
+`version`: plugin.json is the one pin (packet m1, M1 to M7). Every overlay is
+the test's own; nothing reads the network. Under `--local` each entry's checkout
+holds a plugin.json whose description is the entry's (packet ux15-plugin-descs R1):
+each fixture checkout is planted under the temp dir."""
 import copy
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,12 +21,9 @@ CHECK = ROOT / "scripts" / "marketplace-check"
 LOCAL = ROOT / "scripts" / "local-marketplace"
 FILE = ROOT / ".claude-plugin" / "marketplace.json"
 TOOLS = ["agents", "decisions", "relay", "respeak", "session"]
-SIX = sorted(TOOLS + ["suite"])
 VERSION_SET = "version is set; plugin.json holds the one version"
 # the removed script and target, split so the packet's grep finds no line here
 GONE, GONE_TARGET = "marketplace" "-versions", "make" " versions"
-SUITE_SOURCE = {"source": "git-subdir", "path": "plugins/suite",
-                "url": "https://github.com/agentik-dev/agentik-commons.git"}
 EXTRA = {"name": "extra", "description": "A made-up plugin.",
          "source": {"source": "git-subdir", "path": "plugin",
                     "url": "https://github.com/agentik-dev/agentik-extra.git"}}
@@ -48,9 +42,9 @@ def plant(code, name, description, path="plugin"):
 
 
 def plant_all(code, plugins):
-    """A matching checkout for every entry but suite."""
+    """A matching checkout for every entry."""
     for p in plugins:
-        if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"] != "suite":
+        if isinstance(p, dict) and isinstance(p.get("name"), str):
             plant(code, p["name"], p.get("description"))
 
 
@@ -78,51 +72,36 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("valid", out)
         self.assertEqual(self.data["name"], "agentik")
-        self.assertEqual(sorted(p["name"] for p in self.data["plugins"]), SIX)
-        self.assertEqual(self.data["plugins"][-1]["name"], "suite")  # after the five
+        self.assertEqual(sorted(p["name"] for p in self.data["plugins"]), TOOLS)
         for p in self.data["plugins"]:
-            self.assertEqual(p["source"], SUITE_SOURCE if p["name"] == "suite" else {
+            self.assertEqual(p["source"], {
                 "source": "git-subdir", "path": "plugin",
                 "url": "https://github.com/agentik-dev/agentik-%s.git" % p["name"]})
             self.assertLess(len(p["description"]), 200)
-        self.assertTrue(out.endswith(", 6 plugins, valid\n"), out)
+        self.assertTrue(out.endswith(", 5 plugins, valid\n"), out)
 
     def on_file_urls(self):
         """The five, on file:// urls, as `make local-marketplace` writes them,
         each on a planted checkout whose plugin.json matches."""
         data = copy.deepcopy(self.data)
-        data["plugins"] = [p for p in data["plugins"] if p["name"] != "suite"]
         for p in data["plugins"]:
             p["source"]["url"] = Path(self.code, "agentik-" + p["name"]).as_uri()
         plant_all(self.code, data["plugins"])
         return data
 
-    def test_the_suite_entry_each_break_is_one_line(self):
-        at = len(self.data["plugins"]) - 1
-        suite = lambda d: d["plugins"][at]
-        cases = {
-            "missing": (lambda d: d["plugins"].pop(at), "plugins lacks suite"),
-            "url": (lambda d: suite(d)["source"].update(
-                url="https://github.com/agentik-dev/agentik-suite.git"),
-                "plugins[5] (suite): source.url is not the public url for agentik-commons"),
-            "path": (lambda d: suite(d)["source"].update(path="plugin"),
-                     "plugins[5] (suite): source.path is not 'plugins/suite'"),
-            "version": (lambda d: suite(d).update(version="0.1"),
-                        "plugins[5] (suite): %s" % VERSION_SET),
-        }
-        for name, (mutate, line) in cases.items():
-            code, out, err = self.broken(mutate)
-            self.assertEqual((code, out), (1, ""), name)
-            self.assertEqual(len(err.splitlines()), 1, (name, err))
-            self.assertTrue(err.rstrip("\n").endswith(": " + line), (name, err))
-        # under --local suite is absent; present, it is one line, the rest valid
+    def test_suite_is_refused_in_local_and_published(self):
+        suite = {"name": "suite", "description": "Legacy.",
+                 "source": {"source": "git-subdir", "path": "plugins/suite",
+                            "url": "https://github.com/agentik-dev/agentik-commons.git"}}
+        code, out, err = self.broken(lambda d: d["plugins"].append(suite))
+        self.assertEqual((code, out), (1, ""))
         data = self.on_file_urls()
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith(", 5 plugins, valid\n"), out)
-        entry = copy.deepcopy(self.data["plugins"][at])
-        entry["source"]["url"] = Path(self.code, "agentik-suite").as_uri()
-        data["plugins"].append(entry)
+        local_suite = copy.deepcopy(suite)
+        local_suite["source"]["url"] = Path(self.code, "agentik-suite").as_uri()
+        data["plugins"].append(local_suite)
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(len(err.splitlines()), 1, err)
@@ -193,7 +172,7 @@ class MarketplaceTest(unittest.TestCase):
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith(", 6 plugins, valid\n"), out)
-        self.assertEqual(check(self.write(data))[0], 1)  # the published file: the six only
+        self.assertEqual(check(self.write(data))[0], 1)  # the published file: the five only
         cases = {
             "https": lambda e: e["source"].update(
                 url="https://github.com/agentik-dev/agentik-extra.git"),
@@ -246,9 +225,7 @@ class MarketplaceTest(unittest.TestCase):
         written = json.loads(path.read_text())
         urls = {p["name"]: p["source"]["url"] for p in written["plugins"]}
         self.assertEqual(urls, {t: Path(code_dir, "agentik-" + t).as_uri() for t in TOOLS})
-        # today's output, byte for byte: the published file, less suite, with file:// urls
         expected = copy.deepcopy(self.data)
-        expected["plugins"] = [p for p in expected["plugins"] if p["name"] != "suite"]
         for p in expected["plugins"]:
             p["source"]["url"] = urls[p["name"]]
         self.assertEqual(path.read_bytes(), (json.dumps(expected, indent=2) + "\n").encode())
@@ -267,8 +244,7 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual(plugins[5]["source"]["url"], Path(code_dir, "agentik-extra").as_uri())
         for p in plugins:
             p["source"]["url"] = "https://github.com/agentik-dev/agentik-%s.git" % p["name"]
-        five = [p for p in self.data["plugins"] if p["name"] != "suite"]
-        self.assertEqual(plugins, five + [extra])  # the five unchanged, suite left out
+        self.assertEqual(plugins, self.data["plugins"] + [extra])
 
     def test_make_local_marketplace_bad_overlay_fails(self):
         p, path, _ = self.make_local(os.path.join(self.tmp.name, "none.json"))
@@ -324,7 +300,6 @@ class MarketplaceTest(unittest.TestCase):
         self.assertFalse(path.parent.exists())  # no folder made
 
 
-
 class NoEntryVersionTest(unittest.TestCase):
     """Packet m1, M1 to M7: no entry holds a `version`; plugin.json is the one pin."""
 
@@ -345,7 +320,6 @@ class NoEntryVersionTest(unittest.TestCase):
 
     def five_local(self):
         data = json.loads(json.dumps(self.bare))
-        data["plugins"] = [p for p in data["plugins"] if p["name"] != "suite"]
         for plugin in data["plugins"]:
             plugin["source"]["url"] = Path(self.code, "agentik-" + plugin["name"]).as_uri()
         plant_all(self.code, data["plugins"])
@@ -355,13 +329,13 @@ class NoEntryVersionTest(unittest.TestCase):
         data = json.loads(FILE.read_text())
         self.assertEqual([p["name"] for p in data["plugins"] if "version" in p], [])
 
-    def test_m2_the_six_without_a_version_are_valid(self):
+    def test_m2_the_five_without_a_version_are_valid(self):
         code, out, err = check(self.write(self.bare))
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("6 plugins, valid", out)
+        self.assertIn("5 plugins, valid", out)
 
     def test_m3_a_version_on_an_entry_is_one_problem_line(self):
-        for index, name in ((0, "session"), (5, "suite")):
+        for index, name in ((0, "session"), (4, "agents")):
             with self.subTest(name=name):
                 data = json.loads(json.dumps(self.bare))
                 self.assertEqual(data["plugins"][index]["name"], name)
@@ -409,29 +383,26 @@ class NoEntryVersionTest(unittest.TestCase):
         self.assertTrue(phony)
         self.assertNotIn("versions", " ".join(phony).split())
 
-    def test_m7_the_docs_and_the_probe_name_one_pin(self):
+    def test_m7_the_docs_name_one_pin(self):
         for name in ("README.md", "GUIDE.md"):
             text = (ROOT / name).read_text()
             with self.subTest(name=name):
                 self.assertNotIn(GONE, text)
                 self.assertNotIn(GONE_TARGET, text)
         self.assertNotIn("description, version}]", (ROOT / "GUIDE.md").read_text())
-        probe = (ROOT / "scripts" / "suite-probe").read_text()
-        self.assertNotIn("left at the", probe)
         self.assertIn("Every `version` is plugin.json's",
                       " ".join((ROOT / "scripts" / "marketplace-check").read_text().split()))
 
 
 class DescriptionTest(unittest.TestCase):
     """Packet ux15-plugin-descs: the marketplace's description is the source. R1:
-    `--local` holds each checkout's plugin.json to it; R2: the plain check holds
-    the plugins this repo holds to theirs in the published file."""
+    `--local` holds each checkout's plugin.json to it."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = json.loads(FILE.read_text())
         self.code = os.path.join(self.tmp.name, "code")
-        self.five = [p for p in self.data["plugins"] if p["name"] != "suite"]
+        self.five = list(self.data["plugins"])
         for p in self.five:
             p["source"]["url"] = Path(self.code, "agentik-" + p["name"]).as_uri()
 
@@ -491,55 +462,6 @@ class DescriptionTest(unittest.TestCase):
         code, out, err = self.check_local()
         self.assertEqual(len(err.splitlines()), 1, err)
         self.assertIn("plugins[0] (session): cannot read %s" % manifest, err)
-
-    def copy_of_commons(self):
-        """This repo's check, its published file and its own plugins' manifests, in a
-        temp folder."""
-        repo = Path(self.tmp.name, "commons")
-        for rel in ("scripts/marketplace-check", ".claude-plugin/marketplace.json"):
-            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / rel, repo / rel)
-        for manifest in ROOT.glob("plugins/*/.claude-plugin/plugin.json"):
-            rel = manifest.relative_to(ROOT)
-            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(manifest, repo / rel)
-        return repo
-
-    def run_copy(self, repo):
-        p = subprocess.run([sys.executable, str(repo / "scripts" / "marketplace-check")],
-                           capture_output=True, text=True, cwd=repo)
-        return p.returncode, p.stdout, p.stderr
-
-    def test_r2_the_committed_suite_matches_its_entry(self):
-        entry = next(p for p in self.data["plugins"] if p["name"] == "suite")
-        manifest = json.loads((ROOT / "plugins/suite/.claude-plugin/plugin.json").read_text())
-        self.assertEqual(manifest["description"], entry["description"])
-
-    def test_r2_a_drifted_commons_plugin_fails_the_plain_check(self):
-        repo = self.copy_of_commons()
-        self.assertEqual(self.run_copy(repo)[0], 0)
-        manifest = repo / "plugins/suite/.claude-plugin/plugin.json"
-        data = json.loads(manifest.read_text())
-        data["description"] = "The suite in one install."
-        manifest.write_text(json.dumps(data))
-        code, out, err = self.run_copy(repo)
-        self.assertEqual((code, out), (1, ""))
-        lines = err.splitlines()
-        self.assertEqual(len(lines), 3, err)
-        self.assertTrue(all("plugins[5] (suite): " in line for line in lines), err)
-        self.assertTrue(lines[2].endswith(json.dumps("The suite in one install.")), err)
-        # a fixture published file in a temp folder is held to this repo's plugins
-        published = json.loads(FILE.read_text())
-        published["plugins"][5]["description"] = "Something else."
-        path = os.path.join(self.tmp.name, "m.json")
-        Path(path).write_text(json.dumps(published))
-        code, _, err = check(path)
-        self.assertEqual(code, 1)
-        self.assertIn("plugins[5] (suite): plugin.json's description differs", err)
-        shutil.rmtree(repo / "plugins")
-        code, _, err = self.run_copy(repo)
-        self.assertEqual(code, 1)
-        self.assertIn("plugins[5] (suite): cannot read ", err)
 
 
 if __name__ == "__main__":

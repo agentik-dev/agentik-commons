@@ -4,26 +4,22 @@
 Usage: marketplace-check [--local] [FILE]
 
 FILE defaults to `.claude-plugin/marketplace.json`. The file is a JSON object
-named `agentik`, with `owner.name`, and six plugins, each named once: the five
-tools, session, decisions, respeak, relay and agents, and `suite`, the plugin
-in this repo: the default set, whose dependencies install three of them (hq
-design/04 section 5), and the command that manages it. Each tool's `source` is `{"source": "git-subdir", "url":
-..., "path": "plugin"}`, its url `https://github.com/agentik-dev/agentik-<name>.git`;
-suite's is commons' own url, `https://github.com/agentik-dev/agentik-commons.git`,
-with `path` `plugins/suite`. Every `version` is plugin.json's: an entry holding one
-is a problem line.
+named `agentik`, with `owner.name`, and five plugins, each named once: the five
+public tools, session, decisions, respeak, relay and agents. Each tool's
+`source` is `{"source": "git-subdir", "url": ..., "path": "plugin"}`, its url
+`https://github.com/agentik-dev/agentik-<name>.git`. Every `version` is
+plugin.json's: an entry holding one is a problem line.
 
 Under `--local` (the file `make local-marketplace` writes) each url is a
 `file://` url whose last path segment is `agentik-<name>`; the five are still
-required, suite is absent (this Mac installs the tools by name, and suite
-present is one problem line), and the file may hold further entries after the
-five, from the owner's overlay (a plugin whose repo is not public). Each further
-entry has the same shape as the five's: a name matching
+required, `suite` is refused when present, and the file may hold further entries
+after the five, from the owner's overlay (a plugin whose repo is not public).
+Each further entry has the same shape as the five's: a name matching
 `[a-z][a-z0-9]*(-[a-z0-9]+)*`, every name once (so an overlay that repeats one
 of the five fails), `git-subdir`, a `file://` url whose last segment is
-`agentik-<name>` and `path` `plugin`, and holds no `version`. The valid line counts
-the entries found. Without `--local` the file holds exactly the six, on their
-public urls.
+`agentik-<name>` and `path` `plugin`, and holds no `version`. The valid line
+counts the entries found. Without `--local` the file holds exactly the five, on
+their public urls.
 
 The marketplace's `description` is the source of the text `/plugin` shows
 (packet ux15-plugin-descs): under `--local` each entry whose url passes reads
@@ -31,10 +27,7 @@ its checkout's `<path>/.claude-plugin/plugin.json` and is three problem lines
 where that file's `description` differs, the plugin named on each, then the
 marketplace's text, then plugin.json's (`(none)` where it holds none); an
 absent checkout, or a plugin.json that cannot be read, is not JSON or is not an
-object, is one line. Without `--local` the same holds for the plugins this repo
-holds itself (suite, at `plugins/suite`), read under the commons checkout this
-script runs from, whatever folder FILE is in. The check never rewrites a file.
-Nothing is fetched.
+object, is one line. The check never rewrites a file. Nothing is fetched.
 
 Exit codes report the task, not the content: 0 the file is valid, 1 a check
 said no (each on one stderr line), 2 usage or no readable file. Stdlib only.
@@ -48,12 +41,9 @@ from urllib.parse import unquote, urlsplit
 NAME = "agentik"
 TOOLS = ("session", "decisions", "respeak", "relay", "agents")
 SUITE = "suite"
-PUBLISHED = TOOLS + (SUITE,)
+PUBLISHED = TOOLS
 PUBLIC = "https://github.com/agentik-dev/agentik-%s.git"
-COMMONS = PUBLIC % "commons"
-SUITE_PATH = "plugins/suite"
 DEFAULT = ".claude-plugin/marketplace.json"
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 USAGE = "usage: marketplace-check [--local] [FILE]"
 ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 
@@ -67,7 +57,7 @@ def url_ok(url, tool, local):
     if not isinstance(url, str):
         return False
     if not local:
-        return url == (COMMONS if tool == SUITE else PUBLIC % tool)
+        return url == PUBLIC % tool
     parts = urlsplit(url)
     path = unquote(parts.path)
     return (parts.scheme == "file" and parts.netloc == "" and path.startswith("/")
@@ -148,15 +138,13 @@ def problems(data, local):
         url = named and url_ok(source.get("url"), tool, local)
         if not url:
             out.append("%s: source.url is not the %s url for agentik-%s"
-                       % (where, "file://" if local else "public",
-                          "commons" if tool == SUITE else tool))
-        path = SUITE_PATH if tool == SUITE else "plugin"
-        if source.get("path") != path:
-            out.append("%s: source.path is not %r" % (where, path))
+                       % (where, "file://" if local else "public", tool))
+        if source.get("path") != "plugin":
+            out.append("%s: source.path is not 'plugin'" % where)
         if "version" in plugin:
             out.append("%s: version is set; plugin.json holds the one version" % where)
-        if url and source.get("path") == path and (local or tool == SUITE):
-            base = unquote(urlsplit(source["url"]).path) if local else HERE
+        if url and source.get("path") == "plugin" and local:
+            base = unquote(urlsplit(source["url"]).path)
             out += described(plugin, where, base)
     return out
 
