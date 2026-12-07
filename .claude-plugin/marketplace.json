@@ -48,6 +48,15 @@
         "path": "plugin"
       },
       "description": "See every agent on this computer, run a session's routine subagents on a local model through a loopback router, and write a repo's records from a hand-back."
+    },
+    {
+      "name": "observer",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/agentik-dev/agentik-observer.git",
+        "path": "plugin"
+      },
+      "description": "A lightweight watcher over open Claude Code sessions: what each did, what it waits on, and whether it is stuck. It reads; it never acts on a session."
     }
   ]
 }
