@@ -128,7 +128,7 @@ t.error("demo.hello", next_="agentik demo doctor", who="a refusal")
             fh.write("- `demo.hello`: hello, `{who}`\n")
         p = self.probe()
         self.assertEqual((p.returncode, p.stdout, p.stderr),
-                         (0, "hello, a reader\n", "FAIL  hello, a refusal\nnext: agentik demo doctor\n"))
+                         (0, "hello, a reader\n", "\u2717  hello, a refusal\nnext: agentik demo doctor\n"))
         # a second sync restores a copy changed by a byte and keeps the tool's own catalogue
         placed = self.repo / PKG / "term.py"
         good = placed.read_bytes()
