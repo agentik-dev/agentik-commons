@@ -55,6 +55,14 @@ class _Held(io.RawIOBase):
         return bytes(self.data).decode("utf-8")
 
 
+def _last_cursor(text):
+    """The last cursor escape in `text`: "show", "hide" or None."""
+    show, hide = text.rfind(term.SHOW_CURSOR), text.rfind(term.HIDE_CURSOR)
+    if show < 0 and hide < 0:
+        return None
+    return "show" if show > hide else "hide"
+
+
 def _region(sig):
     raw = _Held(sig)
     text = io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8")
@@ -143,6 +151,33 @@ class HeldWriteTest(_Signals):
         region.close()
         self.assertEqual(len(self.conts), 1)
         self.assertTrue(raw.text().endswith(term.SHOW_CURSOR), repr(raw.text()[-20:]))
+
+    def _stop_then_continue(self):
+        """The caller's ^Z handler stands in for the stop, and `fg` is a SIGCONT raised in it."""
+        def stop(signum, _frame):
+            self.stops.append(self.raw.text())
+            signal.raise_signal(SIGCONT)
+        signal.signal(SIGTSTP, stop)
+
+    @unittest.skipIf(SIGTSTP is None or SIGCONT is None, "no SIGTSTP or SIGCONT here")
+    def test_a_sigtstp_in_closes_write_then_fg_leaves_the_cursor_shown(self):
+        self._stop_then_continue()
+        raw, region = self.region(SIGTSTP, armed=False)
+        region.draw(["row one"])
+        raw.armed = True
+        region.close()
+        self.assertEqual((len(self.stops), len(self.conts)), (1, 1))
+        self.assertEqual(_last_cursor(raw.text()), "show", repr(raw.text()[-20:]))
+
+    @unittest.skipIf(SIGTSTP is None or SIGCONT is None, "no SIGTSTP or SIGCONT here")
+    def test_a_sigtstp_in_a_with_blocks_closing_write_then_fg_leaves_the_cursor_shown(self):
+        self._stop_then_continue()
+        raw, region = self.region(SIGTSTP, armed=False)
+        with region:
+            region.draw(["row one"])
+            raw.armed = True
+        self.assertEqual((len(self.stops), len(self.conts)), (1, 1))
+        self.assertEqual(_last_cursor(raw.text()), "show", repr(raw.text()[-20:]))
 
     def test_a_default_sigterm_in_the_draws_write_ends_by_the_signal(self):
         code = textwrap.dedent("""

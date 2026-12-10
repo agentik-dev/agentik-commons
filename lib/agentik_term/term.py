@@ -1355,6 +1355,7 @@ class LiveRegion:
     def close(self, final_lines=None):
         """Finalize the region with optional replacement lines and restore cursor visibility."""
         lines = self._norm_lines(final_lines) if final_lines is not None else None
+        self._closed = True     # cw5: a continue that lands during close's own writes hides nothing
         if lines is not None:
             if self._is_redrawing():
                 width = self._current_width()
