@@ -59,8 +59,10 @@ BARRED = (
     # `export -n PATH` and the like keep the built `PATH` from an inner shell, which then takes its own.
     (r"\b(?:PATH|path)\b", "holds PATH or path, which name the folder of stand-ins"),
     # With job control each command has a process group of its own, which the run's kill misses.
-    (r"\bset\b[^;&|\n]*?(?:[ \t][-+][a-zA-Z]*m|\bmonitor\b)",
-     "holds set -m or set -o monitor, a process group of each command's own"),
+    # bash's `shopt -o` sets what `set -o` sets, and bash reads `SHELLOPTS` from its environment.
+    (r"\bset\b[^;&|\n]*?[ \t][-+][a-zA-Z]*m|\bshopt\b[^;&|\n]*?[ \t][-+][a-zA-Z]*o"
+     r"|\b(?:monitor|SHELLOPTS)\b",
+     "holds set -m, shopt -o, monitor or SHELLOPTS, a process group of each command's own"),
     (r"SEEN", "holds SEEN, the name of the folder of records"),
     (r"[0-9]{2}[<>]|[<>]&[ \t]*[0-9]{2}|(?<!\$)\{\w+(?:\[[^]]*\])?\}[<>]",
      "holds a descriptor of two digits or more, or one a name holds"),
@@ -349,7 +351,8 @@ class ShapeTest(unittest.TestCase):
                      "{ mimzo; }>out", "echo ${colour}>out", "mimzo seen", "(exec zanby two)",
                      "set -e; mimzo -m", "unset colour; mimzo", "set -- one; mimzo \"$1\"",
                      "env >out mimzo -i", "sh <in -c mimzo", "mimzo 2>&1 >out; zanby",
-                     "mimzo $'one'", "echo ${colour:-red}", "{ mimzo; zanby; }"):
+                     "mimzo $'one'", "echo ${colour:-red}", "{ mimzo; zanby; }",
+                     "shopt -s extglob; mimzo -o", "mimzo monitors"):
             with self.subTest(line=line):
                 self.assertEqual(faults(made(("red", line, []))), [])
 
@@ -391,13 +394,21 @@ class ShapeTest(unittest.TestCase):
         seen = "red: the line holds SEEN, the name of the folder of records"
         number = "red: the line holds a descriptor of two digits or more, or one a name holds"
         shell = "red: the line holds sh, bash or zsh with an option other than -c"
-        monitor = "red: the line holds set -m or set -o monitor, a process group of each command's own"
+        monitor = "red: the line holds set -m, shopt -o, monitor or SHELLOPTS, a process group of each command's own"
         braces = "red: the line holds a brace expansion"
         names = "red: the line holds PATH or path, which name the folder of stand-ins"
         for line, fault in (
                 ("set -m; mimzo one", monitor), ("set -em; mimzo", monitor), ("set +m", monitor),
                 ("set -e -m; mimzo", monitor), ("set -o monitor; mimzo", monitor), ("set -o\tmonitor", monitor),
                 ("s'et' -'m'; mimzo", monitor), ("set \\\n-m", monitor),
+                # bash's shopt -o sets the options set -o sets, and bash reads SHELLOPTS when it starts
+                ("shopt -so monitor; mimzo one", monitor), ("shopt -os monitor; mimzo one", monitor),
+                ("shopt -s -o monitor; mimzo one", monitor), ("shopt -o -s mon'itor'; mimzo", monitor),
+                ("sh'opt' -so moni\\tor; mimzo", monitor), ("shopt -so $colour; mimzo", monitor),
+                ("SHELLOPTS=monitor bash -c 'mimzo one'", monitor),
+                ("env SHELLOPTS=monitor bash -c 'mimzo one; zanby two'", monitor),
+                ("SHELLOPTS=$colour bash -c mimzo", monitor), ("export SHELL'OPTS'; mimzo", monitor),
+                ("setopt monitor; mimzo", monitor),
                 # an escape before a real lone &, a redirection before an option, a $ before a quote,
                 # braces, and PATH kept from a command
                 ("echo \\>& mimzo one", job), ("echo \\<& mimzo one", job), ("echo a\\&& mimzo one", job),
