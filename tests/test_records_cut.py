@@ -46,9 +46,16 @@ def setUpModule():
     HOME_DIR = tempfile.TemporaryDirectory()
     private = os.path.join(HOME_DIR.name, "private.tsv")
     Path(private).write_text("private\tzorbla[x]-ops\n")
+    # n336: git starts no housekeeping of its own in a fixture. A commit spawns `maintenance run
+    # --auto --detach` and a push's receive-pack spawns `gc --auto`; under a loaded gate a repack
+    # that ends after a snapshot made RefusalTest [a detached worktree] red. The scanner and the
+    # resolver drop GIT_CONFIG_COUNT but keep GIT_CONFIG_GLOBAL, so the file holds the switches.
+    config = os.path.join(HOME_DIR.name, "gitconfig")
+    Path(config).write_text("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"
+                            "\tautoDetach = false\n[receive]\n\tautogc = false\n")
     QUIET = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     QUIET.update({"HOME": HOME_DIR.name, "XDG_CONFIG_HOME": os.path.join(HOME_DIR.name, "c"),
-                  "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                  "GIT_CONFIG_GLOBAL": config, "GIT_CONFIG_NOSYSTEM": "1",
                   "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": MAIL,
                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": MAIL, ENV: private})
 
