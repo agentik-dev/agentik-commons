@@ -519,6 +519,20 @@ class ProofTest(unittest.TestCase):
             self.assertEqual(len(set(owns)), 4)
             self.assertEqual({p.name for p in top.iterdir()}, {"path-0", "path-1", "stand-in-0", "stand-in-1"})
 
+    def test_a_proof_leaves_no_descriptor_open(self):
+        def descriptors():
+            # the folder's own descriptor is closed again when it is read, so it fails fstat
+            found = []
+            for name in os.listdir("/dev/fd"):
+                with contextlib.suppress(OSError):
+                    os.fstat(int(name))
+                    found.append(int(name))
+            return sorted(found)
+        need(self, "bash")
+        before = descriptors()
+        self.assertEqual(prove(made(("red", "mimzo one | zanby", [["mimzo", "one"], ["zanby"]])), "bash"), [])
+        self.assertEqual(descriptors(), before)
+
     def test_a_run_ended_by_a_signal_is_reported(self):
         # the line's process becomes the stand-in, which ends itself and no other
         for shell in FLAGS:
