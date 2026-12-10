@@ -14,6 +14,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -224,7 +225,7 @@ def run(top, shell, line, code, limit):
         # TMPDIR and TMPPREFIX keep a shell's own here-document files in the run's folder
         env = {"PATH": str(path), "HOME": os.path.join(own, "home"), "SEEN": os.path.join(own, "seen"),
                "TMPDIR": os.path.join(own, "tmp"), "TMPPREFIX": os.path.join(own, "tmp", "zsh")}
-        with open(os.path.join(own, "said"), "w+", errors="replace") as said:
+        with open(os.path.join(own, "said"), "w+", encoding="utf-8", errors="replace") as said:
             end, low = os.pipe()
             held = fcntl.fcntl(low, fcntl.F_DUPFD_CLOEXEC, HELD)
             os.close(low)
@@ -593,6 +594,22 @@ class ProofTest(unittest.TestCase):
         with mock.patch.dict(globals(), SAID=2):
             self.assertEqual(prove(line, "bash"), ["red: bash, stand-ins exiting %d: an error: its first 2 "
                                                    "characters are blank" % code for code in (0, 1)])
+
+    def test_error_text_is_read_the_same_on_every_machine(self):
+        # A child Python whose own encoding is Latin-1, where the bytes \240 and \205 are blank.
+        need(self, "bash")
+        code = ("import codecs, json, locale, sys; sys.path.insert(0, sys.argv[1]); import test_lc1_line_corpus as t; "
+                "print(json.dumps([codecs.lookup(locale.getpreferredencoding(False)).name, "
+                "t.prove(t.made(('red', sys.argv[2], [])), 'bash')]))")
+        env = {"PATH": os.environ.get("PATH", os.defpath), "TMPDIR": tempfile.gettempdir(),
+               "LC_ALL": "en_US.ISO8859-1"}
+        done = subprocess.run([sys.executable, "-X", "utf8=0", "-I", "-c", code, str(ROOT / "tests"),
+                               r"printf '\240\205' >&2"], env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        encoding, found = json.loads(done.stdout)
+        if encoding != "iso8859-1":
+            self.skipTest("no Latin-1 locale on this machine: %s" % encoding)
+        self.assertEqual(found, ["red: bash, stand-ins exiting %d: an error: \ufffd\ufffd" % code for code in (0, 1)])
 
     def test_a_shell_that_ends_first_keeps_its_records_in_its_own_run(self):
         # zsh itself is the last part of a pipe, so it ends at `exit` before mimzo has its record
