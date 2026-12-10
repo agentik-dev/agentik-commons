@@ -1116,6 +1116,8 @@ class LiveRegion:
         self._closed = False
         self._last_static = None
         self._saved_handlers = {}
+        self._writing = False
+        self._stop_owed = None
         self.frame = 0
 
     def _is_redrawing(self):
@@ -1137,8 +1139,15 @@ class LiveRegion:
     def _write_raw(self, data):
         if not data or self._stream is None or self._stream.gone:
             return
-        self._stream.put(data, wait=True)
-        self._stream.flush()
+        self._writing = True    # cw5: no signal handler writes inside this write
+        try:
+            self._stream.put(data, wait=True)
+            self._stream.flush()
+        finally:
+            self._writing = False
+            owed, self._stop_owed = self._stop_owed, None
+            if owed is not None:    # a ^Z that came inside the write: show the cursor, then stop
+                self._on_sigtstp(owed, None)
 
     def _ensure_signals(self):
         if not self._install_signals or self._saved_handlers or not self._is_redrawing():
@@ -1181,7 +1190,8 @@ class LiveRegion:
 
     def _on_term_signal(self, signum, _frame):
         prev = self._saved_handlers.get(signum)
-        self._restore_cursor_now()
+        if not self._writing:   # cw5: in a write the cursor stays owed, and `close` shows it
+            self._restore_cursor_now()
         self._uninstall_signals()
         if prev is signal.default_int_handler:
             raise KeyboardInterrupt
@@ -1192,6 +1202,9 @@ class LiveRegion:
             signal.raise_signal(signum)
 
     def _on_sigtstp(self, signum, _frame):
+        if self._writing:   # cw5: the stop waits for the write; `_write_raw` then shows and stops
+            self._stop_owed = signum
+            return
         prev = self._saved_handlers.get(signum)
         self._restore_cursor_now()
         if threading.current_thread() is threading.main_thread():
@@ -1204,7 +1217,9 @@ class LiveRegion:
 
     def _on_sigcont(self, signum, _frame):
         prev = self._saved_handlers.get(signum)
-        if self._is_redrawing() and self.cursor and not self._closed and self._drawn > 0 and not self._hidden:
+        # cw5: in a write the hide stays owed; `_hidden` stays false, so the next draw hides
+        if (not self._writing and self._is_redrawing() and self.cursor and not self._closed
+                and self._drawn > 0 and not self._hidden):
             self._write_raw(HIDE_CURSOR)
             self._hidden = True
         if callable(prev):
