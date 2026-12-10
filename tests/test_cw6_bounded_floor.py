@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "bounded"
-PIDS = "import os; print(os.getpid(), os.getpgrp(), flush=True)"
+PIDS = ("import os; "
+        "print(os.getpid(), os.getpgrp(), os.getsid(0), os.getsid(os.getppid()), flush=True)")
 TREE = ("import os, subprocess, sys, time; "
         "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
         "print(os.getpid(), g.pid, flush=True); time.sleep(30)")
@@ -41,9 +42,10 @@ class BoundedFloor(unittest.TestCase):
     def test_the_command_leads_its_own_group(self):
         done = self.run_bounded("--", sys.executable, "-c", PIDS)
         self.assertEqual(done.returncode, 0, done.stderr)
-        pid, pgrp = (int(n) for n in done.stdout.split())
+        pid, pgrp, sid, parent_sid = (int(n) for n in done.stdout.split())
         self.assertEqual(pid, pgrp)
         self.assertNotEqual(pgrp, os.getpgrp())
+        self.assertEqual(sid, parent_sid)  # its own group, never its own session
 
     def test_the_wall_ends_the_command_and_its_child(self):
         done = self.run_bounded("--wall", "1", "--", sys.executable, "-c", TREE)
