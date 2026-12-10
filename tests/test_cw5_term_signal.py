@@ -546,6 +546,90 @@ class ShowInFlightEndTest(_Signals):
         self.assertEqual(_drain(r), term.SHOW_CURSOR)
 
 
+class _OnceSelect:
+    """A stand-in for the `select` module whose first `select` call runs `first` (a ^C, or an
+    exception, inside the end's bounded wait); every later call is the real one."""
+
+    def __init__(self, first):
+        self.first = first
+
+    def select(self, *args):
+        first, self.first = self.first, None
+        if first is not None:
+            first()
+        return _real_select.select(*args)
+
+
+import select as _real_select  # noqa: E402
+
+
+class EndWaitTest(_Signals):
+    """Brief 4, F2: nothing that happens in the default end's bounded wait cancels the end. A ^C
+    through Python's own handler or any exception there still leaves the first signal raised
+    with its default action, and the region's ending mark never outlives a handler that returns."""
+
+    def test_a_python_sigint_inside_the_wait_leaves_the_child_to_end_by_the_sigterm(self):
+        code = textwrap.dedent("""
+            import signal, sys
+            sys.path.insert(0, %r)
+            sys.path.insert(0, %r)
+            import test_cw5_term_signal as t
+            from agentik_term import term
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+            term.select = t._OnceSelect(lambda: signal.raise_signal(signal.SIGINT))
+            raw, region = t._region(signal.SIGTERM, fd=1)
+            try:
+                region.draw(["row one"])
+            except KeyboardInterrupt:
+                sys.stderr.write("KeyboardInterrupt caught\\n")
+            raw.armed = True
+            region.draw(["row two"])
+            sys.stderr.write("survived a later SIGTERM\\n")
+            sys.exit(7)
+        """) % (LIB, HERE)
+        p = subprocess.run([PY, "-c", code], capture_output=True, timeout=60)
+        out = p.stdout.decode("utf-8", "replace")
+        err = p.stderr.decode("utf-8", "replace")
+        self.assertEqual(p.returncode, -signal.SIGTERM, err)
+        self.assertEqual(err, "")
+        self.assertTrue(out.endswith(term.SYNC_END + term.SHOW_CURSOR), repr(out[-20:]))
+
+    def _ends_in_two_draws(self, first=None):
+        """Two draws on one region, each with a default SIGTERM inside its write, the raises
+        counted: what each draw raised, and the region's ending mark after each."""
+        r, w = os.pipe()
+        for fd in (r, w):
+            self.addCleanup(os.close, fd)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        raw, region = self.region(signal.SIGTERM)
+        raw.desc = w
+        ended, patch = _guard()
+        seen = []
+        with patch, mock.patch.object(term, "select", _OnceSelect(first)):
+            try:
+                region.draw(["row one"])
+            except KeyboardInterrupt:
+                seen.append("KeyboardInterrupt")
+            seen.append((list(ended), region._ending))
+            raw.armed = True
+            region.draw(["row two"])
+            seen.append((list(ended), region._ending))
+        return seen
+
+    def test_an_end_that_returns_alive_leaves_a_later_in_write_end_to_end(self):
+        self.assertEqual(self._ends_in_two_draws(), [
+            ([signal.SIGTERM], False), ([signal.SIGTERM, signal.SIGTERM], False)])
+
+    def test_an_exception_inside_the_wait_still_raises_the_end_and_clears_the_mark(self):
+        def interrupt():
+            raise KeyboardInterrupt
+
+        self.assertEqual(self._ends_in_two_draws(interrupt), [
+            "KeyboardInterrupt", ([signal.SIGTERM], False),
+            ([signal.SIGTERM, signal.SIGTERM], False)])
+
+
 class OutsideAWriteTest(_Signals):
     def test_a_sigint_between_draws_shows_the_cursor_at_once(self):
         raw, region = self.region(signal.SIGINT, armed=False)

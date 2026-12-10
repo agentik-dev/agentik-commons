@@ -1231,16 +1231,25 @@ class LiveRegion:
             pass
 
     def _on_term_signal(self, signum, _frame):
+        if self._ending:    # cw5: any second end signal inside the bounded wait: the first ends
+            return
         prev = self._saved_handlers.get(signum)
         if self._writing and prev == signal.SIG_DFL and hasattr(signal, "raise_signal"):
             # cw5: a default end inside the write ends at once, never waiting on the stream; the
-            # handlers stay until the bytes are out, so a second end signal has no window
-            if self._ending:    # a second end signal inside the bounded wait: the first ends
-                return
+            # handlers stay until the bytes are out, so a second end signal has no window.
+            # Whatever the wait raises, the end is still raised, and the mark never outlives
+            # this handler in a process that goes on living.
             self._ending = True
-            self._end_on_descriptor()
-            self._uninstall_signals()
-            signal.raise_signal(signum)
+            try:
+                self._end_on_descriptor()
+            finally:
+                try:
+                    self._uninstall_signals()
+                finally:
+                    try:
+                        signal.raise_signal(signum)
+                    finally:
+                        self._ending = False
             return
         if not self._writing:   # cw5: in a write the cursor stays owed, and `close` shows it
             self._restore_cursor_now()
