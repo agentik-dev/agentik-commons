@@ -1118,6 +1118,7 @@ class LiveRegion:
         self._saved_handlers = {}
         self._writing = False
         self._stop_owed = None
+        self._end_owed = None
         self.frame = 0
 
     def _is_redrawing(self):
@@ -1145,6 +1146,10 @@ class LiveRegion:
             self._stream.flush()
         finally:
             self._writing = False
+            end, self._end_owed = self._end_owed, None
+            if end is not None:     # a default SIGINT or SIGTERM that came inside the write
+                self._restore_cursor_now()
+                signal.raise_signal(end)
             owed, self._stop_owed = self._stop_owed, None
             if owed is not None:    # a ^Z that came inside the write: show the cursor, then stop
                 self._on_sigtstp(owed, None)
@@ -1199,6 +1204,9 @@ class LiveRegion:
             prev(signum, _frame)
             return
         if prev == signal.SIG_DFL and hasattr(signal, "raise_signal"):
+            if self._writing:   # cw5: the end waits for the write; `_write_raw` shows, then ends
+                self._end_owed = signum
+                return
             signal.raise_signal(signum)
 
     def _on_sigtstp(self, signum, _frame):

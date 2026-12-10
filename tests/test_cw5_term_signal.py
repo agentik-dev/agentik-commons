@@ -35,11 +35,12 @@ SIGCONT = getattr(signal, "SIGCONT", None)
 
 
 class _Held(io.RawIOBase):
-    """A raw stream whose next write, while armed, raises `sig` inside itself."""
+    """A raw stream whose next write, while armed, raises `sig` inside itself; with `fd`, each
+    write also goes to that descriptor, so a child's parent reads what reached the terminal."""
 
-    def __init__(self, sig):
+    def __init__(self, sig, fd=None):
         io.RawIOBase.__init__(self)
-        self.sig, self.armed, self.data = sig, True, bytearray()
+        self.sig, self.armed, self.data, self.fd = sig, True, bytearray(), fd
 
     def writable(self):
         return True
@@ -49,6 +50,8 @@ class _Held(io.RawIOBase):
             self.armed = False
             signal.raise_signal(self.sig)
         self.data += bytes(b)
+        if self.fd is not None:
+            os.write(self.fd, bytes(b))
         return len(b)
 
     def text(self):
@@ -63,8 +66,8 @@ def _last_cursor(text):
     return "show" if show > hide else "hide"
 
 
-def _region(sig):
-    raw = _Held(sig)
+def _region(sig, fd=None):
+    raw = _Held(sig, fd)
     text = io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8")
     stream = term._Stream(text, False)
     mode = term.Mode(surface=term.SURFACE_SCREEN, redraw=True)
@@ -179,20 +182,33 @@ class HeldWriteTest(_Signals):
         self.assertEqual((len(self.stops), len(self.conts)), (1, 1))
         self.assertEqual(_last_cursor(raw.text()), "show", repr(raw.text()[-20:]))
 
-    def test_a_default_sigterm_in_the_draws_write_ends_by_the_signal(self):
+    def _child_ends_by(self, name):
+        """A child whose previous handler for `name` is the default action gets that signal
+        inside its draw's write: it ends by the signal, and the last cursor escape it wrote to
+        its stdout is a show."""
         code = textwrap.dedent("""
             import signal, sys
             sys.path.insert(0, %r)
             sys.path.insert(0, %r)
             import test_cw5_term_signal as t
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
-            raw, region = t._region(signal.SIGTERM)
+            sig = getattr(signal, %r)
+            signal.signal(sig, signal.SIG_DFL)
+            raw, region = t._region(sig, fd=1)
             region.draw(["row one"])
             sys.exit(3)
-        """ % (LIB, HERE))
-        p = subprocess.run([PY, "-c", code], capture_output=True, text=True, timeout=60)
-        self.assertEqual(p.returncode, -signal.SIGTERM, p.stderr)
-        self.assertNotIn("reentrant", p.stderr)
+        """ % (LIB, HERE, name))
+        p = subprocess.run([PY, "-c", code], capture_output=True, timeout=60)
+        out, err = p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+        self.assertEqual(p.returncode, -getattr(signal, name), err)
+        self.assertNotIn("reentrant", err)
+        self.assertEqual(_last_cursor(out), "show", repr(out[-20:]))
+        self.assertIn("row one", out)
+
+    def test_a_default_sigterm_in_the_draws_write_shows_the_cursor_then_ends_by_the_signal(self):
+        self._child_ends_by("SIGTERM")
+
+    def test_a_default_sigint_in_the_draws_write_shows_the_cursor_then_ends_by_the_signal(self):
+        self._child_ends_by("SIGINT")
 
 
 class OutsideAWriteTest(_Signals):
