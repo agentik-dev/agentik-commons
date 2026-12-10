@@ -51,6 +51,9 @@ BARRED = (
     (r"\b(?:while|until|wait|sleep|coproc|kill)\b", "holds while, until, wait, sleep, coproc or kill"),
     (r"\b(?:command|env|exec)[ \t]+-", "holds command, env or exec with an option"),
     (r"\b(?:sh|bash|zsh)[ \t]+(?:-c[ \t]+)*(?!-c(?:\s|$))[-+]", "holds sh, bash or zsh with an option other than -c"),
+    # With job control each command has a process group of its own, which the run's kill misses.
+    (r"\bset\b[^;&|\n]*?(?:[ \t][-+][a-zA-Z]*m|\bmonitor\b)",
+     "holds set -m or set -o monitor, a process group of each command's own"),
     (r"SEEN", "holds SEEN, the name of the folder of records"),
     (r"[0-9]{2}[<>]|[<>]&[ \t]*[0-9]{2}|(?<!\$)\{\w+(?:\[[^]]*\])?\}[<>]",
      "holds a descriptor of two digits or more, or one a name holds"),
@@ -327,7 +330,8 @@ class ShapeTest(unittest.TestCase):
                      "sh -c mimzo", "bash -c 'mimzo -l'; zsh  -c 'zanby' -l", "sh -c\tmimzo", "sh <<< mimzo",
                      "env COLOUR=red mimzo -i", "command mimzo -p", "exec mimzo one", "mimzo \\\n >/dev/null",
                      "echo 'mimzo' \\; </dev/null", "mimzo 3>out 2>&1 <in", "mimzo >out", "exec 3>&-; mimzo 10 >out10",
-                     "{ mimzo; }>out", "echo ${colour}>out", "mimzo seen", "(exec zanby two)"):
+                     "{ mimzo; }>out", "echo ${colour}>out", "mimzo seen", "(exec zanby two)",
+                     "set -e; mimzo -m", "unset colour; mimzo", "set -- one; mimzo \"$1\""):
             with self.subTest(line=line):
                 self.assertEqual(faults(made(("red", line, []))), [])
 
@@ -369,7 +373,11 @@ class ShapeTest(unittest.TestCase):
         seen = "red: the line holds SEEN, the name of the folder of records"
         number = "red: the line holds a descriptor of two digits or more, or one a name holds"
         shell = "red: the line holds sh, bash or zsh with an option other than -c"
+        monitor = "red: the line holds set -m or set -o monitor, a process group of each command's own"
         for line, fault in (
+                ("set -m; mimzo one", monitor), ("set -em; mimzo", monitor), ("set +m", monitor),
+                ("set -e -m; mimzo", monitor), ("set -o monitor; mimzo", monitor), ("set -o\tmonitor", monitor),
+                ("s'et' -'m'; mimzo", monitor), ("set \\\n-m", monitor),
                 ("mimzo ..", dots), ('cd "."".";', dots), ('cd ".".', dots), ("cd .\\\n.", dots),
                 ("k'i'll one", word), ('mimzo; "kill" one', word), ("k\\ill one", word), ("wa\\\nit", word),
                 ("command -p mimzo", option), ("env -i mimzo", option), ("env - mimzo", option),
