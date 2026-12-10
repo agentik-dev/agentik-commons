@@ -69,12 +69,24 @@ def _last_cursor(text):
     return "show" if show > hide else "hide"
 
 
-def _region(sig, fd=None):
+class _ClearHook(term.LiveRegion):
+    """A region that, once armed, gets a ^Z just as its write clears its in-flight mark."""
+
+    hook = False
+
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+        if name == "_writing" and value is False and self.hook:
+            object.__setattr__(self, "hook", False)
+            signal.raise_signal(SIGTSTP)
+
+
+def _region(sig, fd=None, cls=term.LiveRegion):
     raw = _Held(sig, fd)
     text = io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8")
     stream = term._Stream(text, False)
     mode = term.Mode(surface=term.SURFACE_SCREEN, redraw=True)
-    return raw, term.LiveRegion(stream=stream, mode=mode, cursor=True, install_signals=True)
+    return raw, cls(stream=stream, mode=mode, cursor=True, install_signals=True)
 
 
 class _Signals(unittest.TestCase):
@@ -92,8 +104,8 @@ class _Signals(unittest.TestCase):
         if SIGCONT is not None:
             signal.signal(SIGCONT, lambda signum, _frame: self.conts.append(self.raw.text()))
 
-    def region(self, sig, armed=True):
-        self.raw, region = _region(sig)
+    def region(self, sig, armed=True, cls=term.LiveRegion):
+        self.raw, region = _region(sig, cls=cls)
         self.raw.armed = armed
         return self.raw, region
 
@@ -175,6 +187,23 @@ class HeldWriteTest(_Signals):
                 region.draw(["row one"])
         self.assertEqual((len(self.stops), default_stops), (1, []))
         self.assertIs(signal.getsignal(SIGTSTP), mine)
+        self.assertTrue(self.stops[0].endswith(term.SHOW_CURSOR), repr(self.stops[0][-20:]))
+
+    @unittest.skipIf(SIGTSTP is None, "no SIGTSTP here")
+    def test_a_second_sigtstp_as_the_write_ends_joins_the_owed_stop(self):
+        raw, region = self.region(SIGTSTP, cls=_ClearHook)
+        region.hook = True
+        region.draw(["row one"])
+        self.assertEqual(len(self.stops), 1)
+        self.assertTrue(self.stops[0].endswith(term.SHOW_CURSOR), repr(self.stops[0][-20:]))
+
+    @unittest.skipIf(SIGTSTP is None, "no SIGTSTP here")
+    def test_a_second_sigtstp_in_the_stops_own_show_joins_that_stop(self):
+        raw, region = self.region(SIGTSTP, armed=False)
+        region.draw(["row one"])
+        raw.armed = True
+        signal.raise_signal(SIGTSTP)
+        self.assertEqual(len(self.stops), 1)
         self.assertTrue(self.stops[0].endswith(term.SHOW_CURSOR), repr(self.stops[0][-20:]))
 
     def _stop_then_continue(self):

@@ -1119,6 +1119,7 @@ class LiveRegion:
         self._writing = False
         self._stop_owed = None
         self._end_owed = None
+        self._stopping = False
         self.frame = 0
 
     def _is_redrawing(self):
@@ -1210,20 +1211,28 @@ class LiveRegion:
             signal.raise_signal(signum)
 
     def _on_sigtstp(self, signum, _frame):
+        if self._stopping:  # cw5: a ^Z while a stop is under way joins it, as pending ones do
+            return
         prev = self._saved_handlers.get(signum)
         if self._writing:   # cw5: the stop waits for the write; `_write_raw` then shows and stops
             if self._stop_owed is None:     # the handler it goes to is kept now: a SIGINT in
                 self._stop_owed = (signum, prev)    # the same write clears the saved ones
             return
+        if self._stop_owed is not None:     # the write has ended and its owed stop is not yet
+            (signum, prev), self._stop_owed = self._stop_owed, None     # taken: one stop
         self._stop_now(signum, prev)
 
     def _stop_now(self, signum, prev):
-        self._restore_cursor_now()
-        if threading.current_thread() is threading.main_thread():
-            try:
-                signal.signal(signum, signal.SIG_DFL if prev is None else prev)
-            except (ValueError, OSError):
-                pass
+        self._stopping = True
+        try:
+            self._restore_cursor_now()
+            if threading.current_thread() is threading.main_thread():
+                try:
+                    signal.signal(signum, signal.SIG_DFL if prev is None else prev)
+                except (ValueError, OSError):
+                    pass
+        finally:
+            self._stopping = False
         if hasattr(signal, "raise_signal"):
             signal.raise_signal(signum)
 
