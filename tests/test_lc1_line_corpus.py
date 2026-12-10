@@ -14,6 +14,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -43,21 +44,44 @@ TAKEN = frozenset("""
 # `PATH`, and a shell's options can have it read startup files. `SEEN` and the descriptor numbers
 # from 10 up are the proof's own. These rules do not catch every spelling: a reader of the file is
 # the rest of the guard.
+# One redirection, as a line may put it between a command's name and its options.
+REDIRECTION = r"[ \t]*(?:[0-9]*[<>]{1,3}[&|]?|&>>?)[ \t]*[^\s;&|<>()]+"
 BARRED = (
     (r"~", "holds a ~"),
     (r"\.\.", "holds a .."),
     (r"(?<![&<>])&(?![&>])", "holds a lone &, a background job"),
     (r"[<>]\(", "holds a process substitution, a background job"),
     (r"\b(?:while|until|wait|sleep|coproc|kill)\b", "holds while, until, wait, sleep, coproc or kill"),
-    (r"\b(?:command|env|exec)[ \t]+-", "holds command, env or exec with an option"),
-    (r"\b(?:sh|bash|zsh)[ \t]+(?:-c[ \t]+)*(?!-c(?:\s|$))[-+]", "holds sh, bash or zsh with an option other than -c"),
+    (r"\b(?:command|env|exec)(?:%s)*[ \t]+-" % REDIRECTION, "holds command, env or exec with an option"),
+    (r"\b(?:sh|bash|zsh)(?:[ \t]+-c(?=[ \t])|%s)*[ \t]+(?!-c(?:\s|$))[-+]" % REDIRECTION,
+     "holds sh, bash or zsh with an option other than -c"),
+    # A quoted span is one item of a brace expansion, spaces and all; the third reading makes an
+    # escaped quote a letter.
+    (r"""(?<!\$)\{(?:[^{}\s'"]|'[^']*'|"[^"]*")*,(?:[^{}\s'"]|'[^']*'|"[^"]*")*\}""",
+     "holds a brace expansion"),
+    # `export -n PATH` and the like keep the built `PATH` from an inner shell, which then takes its own.
+    (r"\b(?:PATH|path)\b", "holds PATH or path, which name the folder of stand-ins"),
+    # With job control each command has a process group of its own, which the run's kill misses.
+    # bash's `shopt -o` sets what `set -o` sets, and bash reads `SHELLOPTS` from its environment.
+    (r"\bset\b[^;&|\n]*?[ \t][-+][a-zA-Z]*m|\bshopt\b[^;&|\n]*?[ \t][-+][a-zA-Z]*o"
+     r"|\b(?:monitor|SHELLOPTS)\b",
+     "holds set -m, shopt -o, monitor or SHELLOPTS, a process group of each command's own"),
     (r"SEEN", "holds SEEN, the name of the folder of records"),
     (r"[0-9]{2}[<>]|[<>]&[ \t]*[0-9]{2}|(?<!\$)\{\w+(?:\[[^]]*\])?\}[<>]",
      "holds a descriptor of two digits or more, or one a name holds"),
     (r"[^\n\t -\x7e]", "holds a character that is not printable ASCII, a newline or a tab"),
 )
-# What the rules' second reading of a line leaves out: line continuations, quotes and backslashes.
-QUOTING = re.compile(r"""\\\n|['"\\]""")
+# What the rules' second reading of a line leaves out: line continuations, quotes, a $ before a
+# quote, and backslashes.
+QUOTING = re.compile(r"""\\\n|\$(?=['"])|['"\\]""")
+# The third reading drops line continuations and puts a letter for each escaped character, so
+# that `\>&` shows its real lone &.
+ESCAPED = re.compile(r"\\(.)", re.S)
+
+
+def readings(line):
+    """A line as the shell's text, with its quoting removed, and with its escapes made letters."""
+    return (line, QUOTING.sub("", line), ESCAPED.sub(lambda m: "" if m.group(1) == "\n" else "a", line))
 DEV_NULL = re.compile(r"(?:(?<=[\s<>])|^)/dev/null(?=[\s;&|)]|$)")
 
 LIMIT = 10
@@ -152,10 +176,10 @@ def faults(data):
             found.append("%s: the id is there twice" % name)
         ids.append(name)
         if isinstance(line, str) and line.strip():
-            readings = (line, QUOTING.sub("", line))
+            texts = readings(line)
             found += ["%s: the line %s" % (name, what) for shape, what in BARRED
-                      if any(re.search(shape, text) for text in readings)]
-            if any("/" in DEV_NULL.sub("", text) for text in readings):
+                      if any(re.search(shape, text) for text in texts)]
+            if any("/" in DEV_NULL.sub("", text) for text in texts):
                 found.append("%s: the line holds a / outside /dev/null" % name)
         else:
             found.append("%s: the line is not a text" % name)
@@ -206,7 +230,7 @@ def run(top, shell, line, code, limit):
         # TMPDIR and TMPPREFIX keep a shell's own here-document files in the run's folder
         env = {"PATH": str(path), "HOME": os.path.join(own, "home"), "SEEN": os.path.join(own, "seen"),
                "TMPDIR": os.path.join(own, "tmp"), "TMPPREFIX": os.path.join(own, "tmp", "zsh")}
-        with open(os.path.join(own, "said"), "w+", errors="replace") as said:
+        with open(os.path.join(own, "said"), "w+", encoding="utf-8", errors="replace") as said:
             end, low = os.pipe()
             held = fcntl.fcntl(low, fcntl.F_DUPFD_CLOEXEC, HELD)
             os.close(low)
@@ -327,7 +351,11 @@ class ShapeTest(unittest.TestCase):
                      "sh -c mimzo", "bash -c 'mimzo -l'; zsh  -c 'zanby' -l", "sh -c\tmimzo", "sh <<< mimzo",
                      "env COLOUR=red mimzo -i", "command mimzo -p", "exec mimzo one", "mimzo \\\n >/dev/null",
                      "echo 'mimzo' \\; </dev/null", "mimzo 3>out 2>&1 <in", "mimzo >out", "exec 3>&-; mimzo 10 >out10",
-                     "{ mimzo; }>out", "echo ${colour}>out", "mimzo seen", "(exec zanby two)"):
+                     "{ mimzo; }>out", "echo ${colour}>out", "mimzo seen", "(exec zanby two)",
+                     "set -e; mimzo -m", "unset colour; mimzo", "set -- one; mimzo \"$1\"",
+                     "env >out mimzo -i", "sh <in -c mimzo", "mimzo 2>&1 >out; zanby",
+                     "mimzo $'one'", "echo ${colour:-red}", "{ mimzo; zanby; }",
+                     "shopt -s extglob; mimzo -o", "mimzo monitors"):
             with self.subTest(line=line):
                 self.assertEqual(faults(made(("red", line, []))), [])
 
@@ -369,7 +397,37 @@ class ShapeTest(unittest.TestCase):
         seen = "red: the line holds SEEN, the name of the folder of records"
         number = "red: the line holds a descriptor of two digits or more, or one a name holds"
         shell = "red: the line holds sh, bash or zsh with an option other than -c"
+        monitor = "red: the line holds set -m, shopt -o, monitor or SHELLOPTS, a process group of each command's own"
+        braces = "red: the line holds a brace expansion"
+        names = "red: the line holds PATH or path, which name the folder of stand-ins"
         for line, fault in (
+                ("set -m; mimzo one", monitor), ("set -em; mimzo", monitor), ("set +m", monitor),
+                ("set -e -m; mimzo", monitor), ("set -o monitor; mimzo", monitor), ("set -o\tmonitor", monitor),
+                ("s'et' -'m'; mimzo", monitor), ("set \\\n-m", monitor),
+                # bash's shopt -o sets the options set -o sets, and bash reads SHELLOPTS when it starts
+                ("shopt -so monitor; mimzo one", monitor), ("shopt -os monitor; mimzo one", monitor),
+                ("shopt -s -o monitor; mimzo one", monitor), ("shopt -o -s mon'itor'; mimzo", monitor),
+                ("sh'opt' -so moni\\tor; mimzo", monitor), ("shopt -so $colour; mimzo", monitor),
+                ("SHELLOPTS=monitor bash -c 'mimzo one'", monitor),
+                ("env SHELLOPTS=monitor bash -c 'mimzo one; zanby two'", monitor),
+                ("SHELLOPTS=$colour bash -c mimzo", monitor), ("export SHELL'OPTS'; mimzo", monitor),
+                ("setopt monitor; mimzo", monitor),
+                # an escape before a real lone &, a redirection before an option, a $ before a quote,
+                # braces, and PATH kept from a command
+                ("echo \\>& mimzo one", job), ("echo \\<& mimzo one", job), ("echo a\\&& mimzo one", job),
+                ("env >out -i mimzo", option), ("command 2>out -p mimzo", option), ("exec <in -c mimzo", option),
+                ("sh >out -l -c mimzo", shell), ("bash </dev/null -l -c mimzo", shell),
+                ("sh -c >out -l mimzo", shell),
+                ("cd .$'.'", dots), ('cd .$"."', dots), ("k$'i'll one", word), ("env $'-i' mimzo", option),
+                ("{env,-i,mimzo}", braces), ("env {-i,mimzo}", braces), ("cd .{.,}", braces),
+                # a quoted item is one item, spaces and all
+                ('{env,-i,sh,-c,"mimzo one"}', braces), ("{env,-i,sh,-c,'mimzo one'}", braces),
+                ("{env,-i,sh,-c,$'mimzo one'}", braces), ('{env,-i,sh,-c,mimzo" "one}', braces),
+                ("{env,-i,'sh -c mimzo'}", braces), ("{'mimzo one',zanby}", braces),
+                ("{env,-i,sh,-c,mimzo\\ one}", braces), ("{env,-i,sh,-c,$'mimzo\\' one'}", braces),
+                ('{env,-i,sh,-c,"mimzo\\" one"}', braces),
+                ("export -n PATH; sh -c mimzo", names), ("typeset +x PATH; sh -c mimzo", names),
+                ("unset P'AT'H; sh -c mimzo", names), ("path=(); sh -c mimzo", names),
                 ("mimzo ..", dots), ('cd "."".";', dots), ('cd ".".', dots), ("cd .\\\n.", dots),
                 ("k'i'll one", word), ('mimzo; "kill" one', word), ("k\\ill one", word), ("wa\\\nit", word),
                 ("command -p mimzo", option), ("env -i mimzo", option), ("env - mimzo", option),
@@ -482,6 +540,20 @@ class ProofTest(unittest.TestCase):
             self.assertEqual(len(set(owns)), 4)
             self.assertEqual({p.name for p in top.iterdir()}, {"path-0", "path-1", "stand-in-0", "stand-in-1"})
 
+    def test_a_proof_leaves_no_descriptor_open(self):
+        def descriptors():
+            # the folder's own descriptor is closed again when it is read, so it fails fstat
+            found = []
+            for name in os.listdir("/dev/fd"):
+                with contextlib.suppress(OSError):
+                    os.fstat(int(name))
+                    found.append(int(name))
+            return sorted(found)
+        need(self, "bash")
+        before = descriptors()
+        self.assertEqual(prove(made(("red", "mimzo one | zanby", [["mimzo", "one"], ["zanby"]])), "bash"), [])
+        self.assertEqual(descriptors(), before)
+
     def test_a_run_ended_by_a_signal_is_reported(self):
         # the line's process becomes the stand-in, which ends itself and no other
         for shell in FLAGS:
@@ -542,6 +614,22 @@ class ProofTest(unittest.TestCase):
         with mock.patch.dict(globals(), SAID=2):
             self.assertEqual(prove(line, "bash"), ["red: bash, stand-ins exiting %d: an error: its first 2 "
                                                    "characters are blank" % code for code in (0, 1)])
+
+    def test_error_text_is_read_the_same_on_every_machine(self):
+        # A child Python whose own encoding is Latin-1, where the bytes \240 and \205 are blank.
+        need(self, "bash")
+        code = ("import codecs, json, locale, sys; sys.path.insert(0, sys.argv[1]); import test_lc1_line_corpus as t; "
+                "print(json.dumps([codecs.lookup(locale.getpreferredencoding(False)).name, "
+                "t.prove(t.made(('red', sys.argv[2], [])), 'bash')]))")
+        env = {"PATH": os.environ.get("PATH", os.defpath), "TMPDIR": tempfile.gettempdir(),
+               "LC_ALL": "en_US.ISO8859-1"}
+        done = subprocess.run([sys.executable, "-X", "utf8=0", "-I", "-c", code, str(ROOT / "tests"),
+                               r"printf '\240\205' >&2"], env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        encoding, found = json.loads(done.stdout)
+        if encoding != "iso8859-1":
+            self.skipTest("no Latin-1 locale on this machine: %s" % encoding)
+        self.assertEqual(found, ["red: bash, stand-ins exiting %d: an error: \ufffd\ufffd" % code for code in (0, 1)])
 
     def test_a_shell_that_ends_first_keeps_its_records_in_its_own_run(self):
         # zsh itself is the last part of a pipe, so it ends at `exit` before mimzo has its record
@@ -615,14 +703,15 @@ class ProofTest(unittest.TestCase):
                     begun = time.monotonic()
                     with mock.patch.object(subprocess, "Popen", side_effect=spy), \
                             mock.patch.object(os, "killpg", side_effect=kill):
-                        found = prove(made(("red", line, [])), shell, limit=2, stand_in=slow)
+                        found = prove(made(("red", line, [])), shell, limit=4, stand_in=slow)
                     self.assertLess(time.monotonic() - begun, 30)
-                    self.assertEqual(found, ["red: %s, stand-ins exiting %d: past the limit of 2 s" % (shell, code)
+                    self.assertEqual(found, ["red: %s, stand-ins exiting %d: past the limit of 4 s" % (shell, code)
                                              for code in (0, 1)])
                     # each kill was before the shell was reaped, while the group's id was its own
                     self.assertEqual(reaped, [[None], [None]])
                     started = [int(pid) for pid in pids.read_text().split()]
-                    # on a busy machine one stand-in may not start inside the limit, never both
+                    # on a busy machine one stand-in may start past the limit; both only if each is
+                    # over 4 s late
                     self.assertIn(len(started), (1, 2))
                     self.assertEqual(len(groups), 2)
                     for proc in groups:
@@ -631,15 +720,22 @@ class ProofTest(unittest.TestCase):
                         self.assertTrue(gone(os.kill, pid), "the stand-in %d is still there" % pid)
 
     def test_no_record_is_read_while_a_process_is_left(self):
-        # The kill is made to reach the shell alone. The stand-in, its record written, ends by itself.
+        # The kill is made to reach the shell alone. The stand-in, its record written, runs until
+        # the test ends it, so a stall of the machine at the limit changes nothing.
         need(self, "bash")
-        slow = STAND_IN.replace("exit @EXIT@", "/bin/sleep 6")
-        self.assertNotEqual(slow, STAND_IN)
         with tempfile.TemporaryDirectory() as tmp:
+            pids = Path(tmp, "pids")
+            slow = STAND_IN.replace("exit @EXIT@", "echo $$ >>%s\nexec /bin/sleep 60" % shlex.quote(str(pids)))
+            self.assertNotEqual(slow, STAND_IN)
             build(Path(tmp), ["mimzo"], slow)
-            with mock.patch.dict(globals(), GRACE=0.2), mock.patch.object(os, "killpg", os.kill):
-                self.assertEqual(run(Path(tmp), "bash", "mimzo one; echo red", 0, 2),
-                                 (set(), "past the limit of 2 s, and a process of it is still running"))
+            try:
+                with mock.patch.dict(globals(), GRACE=0.2), mock.patch.object(os, "killpg", os.kill):
+                    self.assertEqual(run(Path(tmp), "bash", "mimzo one; echo red", 0, 4),
+                                     (set(), "past the limit of 4 s, and a process of it is still running"))
+            finally:
+                for pid in pids.read_text().split() if pids.exists() else ():
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(int(pid), signal.SIGKILL)
 
 
 class SyncTest(unittest.TestCase):
