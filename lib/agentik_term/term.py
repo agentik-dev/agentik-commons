@@ -1152,7 +1152,7 @@ class LiveRegion:
                 signal.raise_signal(end)
             owed, self._stop_owed = self._stop_owed, None
             if owed is not None:    # a ^Z that came inside the write: show the cursor, then stop
-                self._on_sigtstp(owed, None)
+                self._stop_now(*owed)
 
     def _ensure_signals(self):
         if not self._install_signals or self._saved_handlers or not self._is_redrawing():
@@ -1210,10 +1210,14 @@ class LiveRegion:
             signal.raise_signal(signum)
 
     def _on_sigtstp(self, signum, _frame):
-        if self._writing:   # cw5: the stop waits for the write; `_write_raw` then shows and stops
-            self._stop_owed = signum
-            return
         prev = self._saved_handlers.get(signum)
+        if self._writing:   # cw5: the stop waits for the write; `_write_raw` then shows and stops
+            if self._stop_owed is None:     # the handler it goes to is kept now: a SIGINT in
+                self._stop_owed = (signum, prev)    # the same write clears the saved ones
+            return
+        self._stop_now(signum, prev)
+
+    def _stop_now(self, signum, prev):
         self._restore_cursor_now()
         if threading.current_thread() is threading.main_thread():
             try:

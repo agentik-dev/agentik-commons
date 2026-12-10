@@ -21,6 +21,7 @@ import subprocess
 import sys
 import textwrap
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -35,8 +36,9 @@ SIGCONT = getattr(signal, "SIGCONT", None)
 
 
 class _Held(io.RawIOBase):
-    """A raw stream whose next write, while armed, raises `sig` inside itself; with `fd`, each
-    write also goes to that descriptor, so a child's parent reads what reached the terminal."""
+    """A raw stream whose next write, while armed, raises `sig` (one, or a tuple in turn) inside
+    itself; with `fd`, each write also goes to that descriptor, so a child's parent reads what
+    reached the terminal."""
 
     def __init__(self, sig, fd=None):
         io.RawIOBase.__init__(self)
@@ -48,7 +50,8 @@ class _Held(io.RawIOBase):
     def write(self, b):
         if self.armed:
             self.armed = False
-            signal.raise_signal(self.sig)
+            for sig in self.sig if isinstance(self.sig, tuple) else (self.sig,):
+                signal.raise_signal(sig)
         self.data += bytes(b)
         if self.fd is not None:
             os.write(self.fd, bytes(b))
@@ -154,6 +157,25 @@ class HeldWriteTest(_Signals):
         region.close()
         self.assertEqual(len(self.conts), 1)
         self.assertTrue(raw.text().endswith(term.SHOW_CURSOR), repr(raw.text()[-20:]))
+
+    @unittest.skipIf(SIGTSTP is None, "no SIGTSTP here")
+    def test_a_sigtstp_and_a_sigint_in_one_write_go_to_the_callers_stop_handler(self):
+        mine = signal.getsignal(SIGTSTP)
+        default_stops, real = [], signal.raise_signal
+
+        def guard(sig):     # a default stop would stop this test process: it is counted instead
+            if sig == SIGTSTP and signal.getsignal(SIGTSTP) == signal.SIG_DFL:
+                default_stops.append(sig)
+                return
+            real(sig)
+
+        raw, region = self.region((SIGTSTP, signal.SIGINT))
+        with mock.patch.object(signal, "raise_signal", guard):
+            with self.assertRaises(KeyboardInterrupt):
+                region.draw(["row one"])
+        self.assertEqual((len(self.stops), default_stops), (1, []))
+        self.assertIs(signal.getsignal(SIGTSTP), mine)
+        self.assertTrue(self.stops[0].endswith(term.SHOW_CURSOR), repr(self.stops[0][-20:]))
 
     def _stop_then_continue(self):
         """The caller's ^Z handler stands in for the stop, and `fg` is a SIGCONT raised in it."""
