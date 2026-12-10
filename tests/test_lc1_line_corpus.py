@@ -55,7 +55,10 @@ BARRED = (
     (r"\b(?:command|env|exec)(?:%s)*[ \t]+-" % REDIRECTION, "holds command, env or exec with an option"),
     (r"\b(?:sh|bash|zsh)(?:[ \t]+-c(?=[ \t])|%s)*[ \t]+(?!-c(?:\s|$))[-+]" % REDIRECTION,
      "holds sh, bash or zsh with an option other than -c"),
-    (r"(?<!\$)\{[^{}\s]*,[^{}\s]*\}", "holds a brace expansion"),
+    # A quoted span is one item of a brace expansion, spaces and all; the third reading makes an
+    # escaped quote a letter.
+    (r"""(?<!\$)\{(?:[^{}\s'"]|'[^']*'|"[^"]*")*,(?:[^{}\s'"]|'[^']*'|"[^"]*")*\}""",
+     "holds a brace expansion"),
     # `export -n PATH` and the like keep the built `PATH` from an inner shell, which then takes its own.
     (r"\b(?:PATH|path)\b", "holds PATH or path, which name the folder of stand-ins"),
     # With job control each command has a process group of its own, which the run's kill misses.
@@ -417,6 +420,12 @@ class ShapeTest(unittest.TestCase):
                 ("sh -c >out -l mimzo", shell),
                 ("cd .$'.'", dots), ('cd .$"."', dots), ("k$'i'll one", word), ("env $'-i' mimzo", option),
                 ("{env,-i,mimzo}", braces), ("env {-i,mimzo}", braces), ("cd .{.,}", braces),
+                # a quoted item is one item, spaces and all
+                ('{env,-i,sh,-c,"mimzo one"}', braces), ("{env,-i,sh,-c,'mimzo one'}", braces),
+                ("{env,-i,sh,-c,$'mimzo one'}", braces), ('{env,-i,sh,-c,mimzo" "one}', braces),
+                ("{env,-i,'sh -c mimzo'}", braces), ("{'mimzo one',zanby}", braces),
+                ("{env,-i,sh,-c,mimzo\\ one}", braces), ("{env,-i,sh,-c,$'mimzo\\' one'}", braces),
+                ('{env,-i,sh,-c,"mimzo\\" one"}', braces),
                 ("export -n PATH; sh -c mimzo", names), ("typeset +x PATH; sh -c mimzo", names),
                 ("unset P'AT'H; sh -c mimzo", names), ("path=(); sh -c mimzo", names),
                 ("mimzo ..", dots), ('cd "."".";', dots), ('cd ".".', dots), ("cd .\\\n.", dots),
