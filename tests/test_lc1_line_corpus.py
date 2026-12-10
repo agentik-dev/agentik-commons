@@ -652,14 +652,15 @@ class ProofTest(unittest.TestCase):
                     begun = time.monotonic()
                     with mock.patch.object(subprocess, "Popen", side_effect=spy), \
                             mock.patch.object(os, "killpg", side_effect=kill):
-                        found = prove(made(("red", line, [])), shell, limit=2, stand_in=slow)
+                        found = prove(made(("red", line, [])), shell, limit=4, stand_in=slow)
                     self.assertLess(time.monotonic() - begun, 30)
-                    self.assertEqual(found, ["red: %s, stand-ins exiting %d: past the limit of 2 s" % (shell, code)
+                    self.assertEqual(found, ["red: %s, stand-ins exiting %d: past the limit of 4 s" % (shell, code)
                                              for code in (0, 1)])
                     # each kill was before the shell was reaped, while the group's id was its own
                     self.assertEqual(reaped, [[None], [None]])
                     started = [int(pid) for pid in pids.read_text().split()]
-                    # on a busy machine one stand-in may not start inside the limit, never both
+                    # on a busy machine one stand-in may start past the limit; both only if each is
+                    # over 4 s late
                     self.assertIn(len(started), (1, 2))
                     self.assertEqual(len(groups), 2)
                     for proc in groups:
@@ -668,15 +669,22 @@ class ProofTest(unittest.TestCase):
                         self.assertTrue(gone(os.kill, pid), "the stand-in %d is still there" % pid)
 
     def test_no_record_is_read_while_a_process_is_left(self):
-        # The kill is made to reach the shell alone. The stand-in, its record written, ends by itself.
+        # The kill is made to reach the shell alone. The stand-in, its record written, runs until
+        # the test ends it, so a stall of the machine at the limit changes nothing.
         need(self, "bash")
-        slow = STAND_IN.replace("exit @EXIT@", "/bin/sleep 6")
-        self.assertNotEqual(slow, STAND_IN)
         with tempfile.TemporaryDirectory() as tmp:
+            pids = Path(tmp, "pids")
+            slow = STAND_IN.replace("exit @EXIT@", "echo $$ >>%s\nexec /bin/sleep 60" % shlex.quote(str(pids)))
+            self.assertNotEqual(slow, STAND_IN)
             build(Path(tmp), ["mimzo"], slow)
-            with mock.patch.dict(globals(), GRACE=0.2), mock.patch.object(os, "killpg", os.kill):
-                self.assertEqual(run(Path(tmp), "bash", "mimzo one; echo red", 0, 2),
-                                 (set(), "past the limit of 2 s, and a process of it is still running"))
+            try:
+                with mock.patch.dict(globals(), GRACE=0.2), mock.patch.object(os, "killpg", os.kill):
+                    self.assertEqual(run(Path(tmp), "bash", "mimzo one; echo red", 0, 4),
+                                     (set(), "past the limit of 4 s, and a process of it is still running"))
+            finally:
+                for pid in pids.read_text().split() if pids.exists() else ():
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(int(pid), signal.SIGKILL)
 
 
 class SyncTest(unittest.TestCase):
