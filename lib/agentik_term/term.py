@@ -1118,7 +1118,7 @@ class LiveRegion:
         self._saved_handlers = {}
         self._writing = False
         self._stop_owed = None
-        self._end_owed = None
+        self._in_flight = ""
         self._stopping = False
         self.frame = 0
 
@@ -1142,15 +1142,13 @@ class LiveRegion:
         if not data or self._stream is None or self._stream.gone:
             return
         self._writing = True    # cw5: no signal handler writes inside this write
+        self._in_flight = data
         try:
             self._stream.put(data, wait=True)
             self._stream.flush()
         finally:
             self._writing = False
-            end, self._end_owed = self._end_owed, None
-            if end is not None:     # a default SIGINT or SIGTERM that came inside the write
-                self._restore_cursor_now()
-                signal.raise_signal(end)
+            self._in_flight = ""
             owed, self._stop_owed = self._stop_owed, None
             if owed is not None:    # a ^Z that came inside the write: show the cursor, then stop
                 self._stop_now(*owed)
@@ -1194,8 +1192,36 @@ class LiveRegion:
             self._hidden = False
             self._write_raw(SHOW_CURSOR)
 
+    def _end_on_descriptor(self):
+        """cw5: what a default end inside the region's write owes the terminal, the end of the
+        frame's synchronized update and the cursor's show, written straight to the stream's
+        descriptor and never through the buffered stream, whose write is in flight. It never
+        blocks: a descriptor that would block, a closed pipe or a stream with no descriptor is
+        skipped, so the process ends at once even when nobody reads its output."""
+        out = (SYNC_END if SYNC_BEGIN in self._in_flight else "") + (
+            SHOW_CURSOR if self._hidden else "")
+        if not out:
+            return
+        try:
+            fd = self._stream.raw.fileno()
+            blocking = os.get_blocking(fd)
+            os.set_blocking(fd, False)
+            try:
+                os.write(fd, out.encode("ascii"))
+            finally:
+                os.set_blocking(fd, blocking)
+        except Exception:   # every failure is skipped: the process is ending
+            pass
+
     def _on_term_signal(self, signum, _frame):
         prev = self._saved_handlers.get(signum)
+        if self._writing and prev == signal.SIG_DFL and hasattr(signal, "raise_signal"):
+            # cw5: a default end inside the write ends at once, never waiting on the stream; the
+            # handlers stay until the bytes are out, so a second end signal has no window
+            self._end_on_descriptor()
+            self._uninstall_signals()
+            signal.raise_signal(signum)
+            return
         if not self._writing:   # cw5: in a write the cursor stays owed, and `close` shows it
             self._restore_cursor_now()
         self._uninstall_signals()
@@ -1205,9 +1231,6 @@ class LiveRegion:
             prev(signum, _frame)
             return
         if prev == signal.SIG_DFL and hasattr(signal, "raise_signal"):
-            if self._writing:   # cw5: the end waits for the write; `_write_raw` shows, then ends
-                self._end_owed = signum
-                return
             signal.raise_signal(signum)
 
     def _on_sigtstp(self, signum, _frame):
