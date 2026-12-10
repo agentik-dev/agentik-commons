@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import unittest
 from unittest import mock
@@ -370,6 +371,42 @@ class DefaultEndTest(_Signals):
         rc, _out, err = self._ends_within_a_second(_PIPE_CHILD % {"lib": LIB}, b"READY\n")
         self.assertEqual(rc, -signal.SIGTERM, err)
         self.assertNotIn("Traceback", err)
+
+    def test_a_default_sigterm_with_a_slow_reader_ends_with_the_cursor_shown(self):
+        """The reader is slow but keeps reading, 4 KB each 10 ms, so the pipe is full when the
+        signal comes; the show waits for the next read, inside its bound, and lands."""
+        p = subprocess.Popen([PY, "-c", _PIPE_CHILD % {"lib": LIB}], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+        buf = bytearray()
+
+        def reader():
+            while True:
+                chunk = p.stdout.read1(4096)
+                if not chunk:
+                    return
+                buf.extend(chunk)
+                time.sleep(0.01)
+
+        t = threading.Thread(target=reader, daemon=True)
+        try:
+            line = p.stderr.readline()
+            t.start()
+            time.sleep(0.3)     # the child is drawing into a full pipe
+            if line == b"READY\n":
+                p.send_signal(signal.SIGTERM)
+            try:
+                rc = p.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                rc = "alive after 1 s"
+        finally:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+        t.join(30)
+        err = (line + p.stderr.read()).decode("utf-8", "replace")
+        self.assertEqual(rc, -signal.SIGTERM, err)
+        out = bytes(buf).decode("utf-8", "replace")
+        self.assertEqual(_last_cursor(out), "show", repr(out[-20:]))
 
     def test_a_stream_with_no_descriptor_ends_by_the_signal_with_no_error(self):
         rc, out, err = self._ends_within_a_second(self._child(stall=True, desc=None),

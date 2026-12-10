@@ -25,6 +25,7 @@ import select
 import signal
 import sys
 import threading
+import time
 import unicodedata
 
 from . import catalogue
@@ -1095,6 +1096,9 @@ def format_progress_bar(done, total, width=20, mode=None, nums=""):
     return track
 
 
+END_WAIT = 0.05     # cw5: the most a default end inside a write waits for its terminal bytes
+
+
 class LiveRegion:
     """Atomic DEC Mode 2026 live terminal region with cursor hide/restore and static fallback."""
 
@@ -1119,6 +1123,7 @@ class LiveRegion:
         self._writing = False
         self._stop_owed = None
         self._in_flight = ""
+        self._ending = False
         self._stopping = False
         self.frame = 0
 
@@ -1195,19 +1200,28 @@ class LiveRegion:
     def _end_on_descriptor(self):
         """cw5: what a default end inside the region's write owes the terminal, the end of the
         frame's synchronized update and the cursor's show, written straight to the stream's
-        descriptor and never through the buffered stream, whose write is in flight. It never
-        blocks: a descriptor that would block, a closed pipe or a stream with no descriptor is
-        skipped, so the process ends at once even when nobody reads its output."""
-        out = (SYNC_END if SYNC_BEGIN in self._in_flight else "") + (
-            SHOW_CURSOR if self._hidden else "")
-        if not out:
+        descriptor and never through the buffered stream, whose write is in flight. It waits
+        at most END_WAIT seconds in all for the descriptor to take them, so a slow reader still
+        gets the show; a descriptor still full at the bound, a closed pipe or a stream with no
+        descriptor is skipped, so the process ends soon even when nobody reads its output."""
+        data = ((SYNC_END if SYNC_BEGIN in self._in_flight else "") + (
+            SHOW_CURSOR if self._hidden else "")).encode("ascii")
+        if not data:
             return
         try:
             fd = self._stream.raw.fileno()
+            deadline = time.monotonic() + END_WAIT
             blocking = os.get_blocking(fd)
             os.set_blocking(fd, False)
             try:
-                os.write(fd, out.encode("ascii"))
+                while data:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not select.select([], [fd], [], left)[1]:
+                        break
+                    try:
+                        data = data[os.write(fd, data):]
+                    except BlockingIOError:     # writable, yet not room for all: wait again
+                        pass
             finally:
                 os.set_blocking(fd, blocking)
         except Exception:   # every failure is skipped: the process is ending
@@ -1218,6 +1232,9 @@ class LiveRegion:
         if self._writing and prev == signal.SIG_DFL and hasattr(signal, "raise_signal"):
             # cw5: a default end inside the write ends at once, never waiting on the stream; the
             # handlers stay until the bytes are out, so a second end signal has no window
+            if self._ending:    # a second end signal inside the bounded wait: the first ends
+                return
+            self._ending = True
             self._end_on_descriptor()
             self._uninstall_signals()
             signal.raise_signal(signum)
