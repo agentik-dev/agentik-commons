@@ -57,6 +57,15 @@
         "path": "plugin"
       },
       "description": "A lightweight watcher over open Claude Code sessions: what each did, what it waits on, and whether it is stuck. It reads; it never acts on a session."
+    },
+    {
+      "name": "consult",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/agentik-dev/agentik-consult.git",
+        "path": "plugin"
+      },
+      "description": "Checks the files agents load and keep (CLAUDE.md, AGENTS.md, skills, agent definitions, decision ledgers) with the suite's own checkers, one report a repo; it reads and never edits."
     }
   ]
 }

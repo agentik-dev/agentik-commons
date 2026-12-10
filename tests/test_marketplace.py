@@ -2,7 +2,7 @@
 scripts/marketplace-check, each broken shape exits 1, usage exits 2, and
 `make local-marketplace` writes the same entries with file:// urls into a
 scratch folder, plus an overlay's further entries, which `--local` holds to the
-six's shape. The published file holds the six public tools. No entry holds a
+seven's shape. The published file holds the seven public tools, consult the seventh. No entry holds a
 `version`: plugin.json is the one pin (packet m1, M1 to M7). Every overlay is
 the test's own; nothing reads the network. Under `--local` each entry's checkout
 holds a plugin.json whose description is the entry's (packet ux15-plugin-descs R1):
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "scripts" / "marketplace-check"
 LOCAL = ROOT / "scripts" / "local-marketplace"
 FILE = ROOT / ".claude-plugin" / "marketplace.json"
-TOOLS = ["agents", "decisions", "observer", "relay", "respeak", "session"]
+TOOLS = ["agents", "consult", "decisions", "observer", "relay", "respeak", "session"]
 VERSION_SET = "version is set; plugin.json holds the one version"
 # the removed script and target, split so the packet's grep finds no line here
 GONE, GONE_TARGET = "marketplace" "-versions", "make" " versions"
@@ -78,10 +78,10 @@ class MarketplaceTest(unittest.TestCase):
                 "source": "git-subdir", "path": "plugin",
                 "url": "https://github.com/agentik-dev/agentik-%s.git" % p["name"]})
             self.assertLess(len(p["description"]), 200)
-        self.assertTrue(out.endswith(", 6 plugins, valid\n"), out)
+        self.assertTrue(out.endswith(", 7 plugins, valid\n"), out)
 
     def on_file_urls(self):
-        """The six, on file:// urls, as `make local-marketplace` writes them,
+        """The seven, on file:// urls, as `make local-marketplace` writes them,
         each on a planted checkout whose plugin.json matches."""
         data = copy.deepcopy(self.data)
         for p in data["plugins"]:
@@ -98,7 +98,7 @@ class MarketplaceTest(unittest.TestCase):
         data = self.on_file_urls()
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith(", 6 plugins, valid\n"), out)
+        self.assertTrue(out.endswith(", 7 plugins, valid\n"), out)
         local_suite = copy.deepcopy(suite)
         local_suite["source"]["url"] = Path(self.code, "agentik-suite").as_uri()
         data["plugins"].append(local_suite)
@@ -106,7 +106,7 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(len(err.splitlines()), 1, err)
         self.assertTrue(err.rstrip("\n").endswith(
-            ": plugins[6] (suite): suite is in a local file; this Mac installs the tools by name"), err)
+            ": plugins[7] (suite): suite is in a local file; this Mac installs the tools by name"), err)
 
     def broken(self, mutate):
         data = copy.deepcopy(self.data)
@@ -117,8 +117,8 @@ class MarketplaceTest(unittest.TestCase):
         cases = {
             "name": lambda d: d.update(name="agentik-dev"),
             "owner": lambda d: d.pop("owner"),
-            "five": lambda d: d["plugins"].pop(),
-            "seven": lambda d: d["plugins"].append(copy.deepcopy(d["plugins"][0])),
+            "six": lambda d: d["plugins"].pop(),
+            "eight": lambda d: d["plugins"].append(copy.deepcopy(d["plugins"][0])),
             "dup": lambda d: d["plugins"][1].update(name=d["plugins"][0]["name"]),
             "unknown": lambda d: d["plugins"][0].update(name="nosuch"),
             "kind": lambda d: d["plugins"][0]["source"].update(source="github"),
@@ -141,6 +141,27 @@ class MarketplaceTest(unittest.TestCase):
             ": plugins[0] (session): %s" % VERSION_SET), err)
         self.assertEqual(check(self.write("{"))[0], 1)
         self.assertEqual(check(self.write("[]"))[0], 1)
+
+    def test_consult_is_the_seventh_public_tool(self):
+        """Packet c0m-marketplace-entry R1 to R3: consult is listed last, the
+        published file lacking it or holding an eighth public entry exits 1, and
+        under `--local` a consult checkout whose description differs is its three lines."""
+        self.assertEqual([p["name"] for p in self.data["plugins"]][-1], "consult")
+        code, out, err = self.broken(lambda d: d["plugins"].pop())
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err.splitlines(), [
+            "marketplace-check: %s: plugins lacks consult" % os.path.join(self.tmp.name, "m.json")])
+        code, out, err = self.broken(lambda d: d["plugins"].append(copy.deepcopy(EXTRA)))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("plugins holds 8 entries", err)
+        data = self.on_file_urls()
+        manifest = plant(self.code, "consult", "A drifted text.")
+        code, out, err = check("--local", self.write(data))
+        self.assertEqual((code, out), (1, ""))
+        lines = err.splitlines()
+        self.assertEqual(len(lines), 3, err)
+        self.assertTrue(all(": plugins[6] (consult): " in line for line in lines), err)
+        self.assertTrue(lines[2].endswith("%s: %s" % (manifest, json.dumps("A drifted text."))), err)
 
     def test_a_name_that_is_a_dict_or_a_list_is_problem_lines_not_a_traceback(self):
         for name in ({"x": 1}, ["x"]):
@@ -171,8 +192,8 @@ class MarketplaceTest(unittest.TestCase):
         plant(self.code, "extra", "A made-up plugin.")
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith(", 7 plugins, valid\n"), out)
-        self.assertEqual(check(self.write(data))[0], 1)  # the published file: the six only
+        self.assertTrue(out.endswith(", 8 plugins, valid\n"), out)
+        self.assertEqual(check(self.write(data))[0], 1)  # the published file: the seven only
         cases = {
             "https": lambda e: e["source"].update(
                 url="https://github.com/agentik-dev/agentik-extra.git"),
@@ -192,8 +213,8 @@ class MarketplaceTest(unittest.TestCase):
             self.assertTrue(err.startswith("marketplace-check: "), name)
             if name == "version":
                 self.assertTrue(err.rstrip("\n").endswith(
-                    ": plugins[6] (extra): %s" % VERSION_SET), err)
-        del data["plugins"][0]  # the six are still required
+                    ": plugins[7] (extra): %s" % VERSION_SET), err)
+        del data["plugins"][0]  # the seven are still required
         self.assertEqual(check("--local", self.write(data))[0], 1)
 
     def test_usage_exits_two(self):
@@ -221,7 +242,7 @@ class MarketplaceTest(unittest.TestCase):
     def test_make_local_marketplace_absent_overlay(self):
         p, path, code_dir = self.make_local(os.path.join(self.tmp.name, "none.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertTrue(p.stdout.endswith(", 6 plugins, valid\n"), p.stdout)
+        self.assertTrue(p.stdout.endswith(", 7 plugins, valid\n"), p.stdout)
         written = json.loads(path.read_text())
         urls = {p["name"]: p["source"]["url"] for p in written["plugins"]}
         self.assertEqual(urls, {t: Path(code_dir, "agentik-" + t).as_uri() for t in TOOLS})
@@ -238,10 +259,10 @@ class MarketplaceTest(unittest.TestCase):
         plant(os.path.join(self.tmp.name, "code"), "extra", extra["description"])
         p, path, code_dir = self.make_local(self.write({"plugins": [extra]}, "overlay.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertTrue(p.stdout.endswith(", 7 plugins, valid\n"), p.stdout)
+        self.assertTrue(p.stdout.endswith(", 8 plugins, valid\n"), p.stdout)
         plugins = json.loads(path.read_text())["plugins"]
-        self.assertEqual(len(plugins), 7)
-        self.assertEqual(plugins[6]["source"]["url"], Path(code_dir, "agentik-extra").as_uri())
+        self.assertEqual(len(plugins), 8)
+        self.assertEqual(plugins[7]["source"]["url"], Path(code_dir, "agentik-extra").as_uri())
         for p in plugins:
             p["source"]["url"] = "https://github.com/agentik-dev/agentik-%s.git" % p["name"]
         self.assertEqual(plugins, self.data["plugins"] + [extra])
@@ -318,7 +339,7 @@ class NoEntryVersionTest(unittest.TestCase):
         Path(path).write_text(json.dumps(data))
         return path
 
-    def six_local(self):
+    def seven_local(self):
         data = json.loads(json.dumps(self.bare))
         for plugin in data["plugins"]:
             plugin["source"]["url"] = Path(self.code, "agentik-" + plugin["name"]).as_uri()
@@ -329,10 +350,10 @@ class NoEntryVersionTest(unittest.TestCase):
         data = json.loads(FILE.read_text())
         self.assertEqual([p["name"] for p in data["plugins"] if "version" in p], [])
 
-    def test_m2_the_six_without_a_version_are_valid(self):
+    def test_m2_the_seven_without_a_version_are_valid(self):
         code, out, err = check(self.write(self.bare))
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("6 plugins, valid", out)
+        self.assertIn("7 plugins, valid", out)
 
     def test_m3_a_version_on_an_entry_is_one_problem_line(self):
         for index, name in ((0, "session"), (5, "observer")):
@@ -347,7 +368,7 @@ class NoEntryVersionTest(unittest.TestCase):
                 self.assertIn("plugin.json", err)
 
     def test_m4_local_holds_the_same_rule(self):
-        data = self.six_local()
+        data = self.seven_local()
         code, out, err = check("--local", self.write(data))
         self.assertEqual((code, err), (0, ""))
         data["plugins"].append(dict(EXTRA, version="0.1.0", source=dict(
@@ -356,7 +377,7 @@ class NoEntryVersionTest(unittest.TestCase):
         code, out, err = check("--local", self.write(data))
         self.assertEqual(code, 1)
         self.assertEqual(err.count("\n"), 1, err)
-        self.assertIn("plugins[6] (extra): version is set", err)
+        self.assertIn("plugins[7] (extra): version is set", err)
 
     def test_m5_local_marketplace_writes_no_version_an_overlays_dropped(self):
         published = self.write(json.loads(FILE.read_text()), "published.json")
@@ -369,7 +390,7 @@ class NoEntryVersionTest(unittest.TestCase):
                            capture_output=True, text=True, cwd=ROOT)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         written = json.loads(Path(out).read_text())
-        self.assertEqual(len(written["plugins"]), 7)  # the six and the overlay's
+        self.assertEqual(len(written["plugins"]), 8)  # the seven and the overlay's
         self.assertEqual([e["name"] for e in written["plugins"] if "version" in e], [])
         self.assertEqual(check("--local", out)[0], 0)
 
@@ -402,8 +423,8 @@ class DescriptionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = json.loads(FILE.read_text())
         self.code = os.path.join(self.tmp.name, "code")
-        self.six = list(self.data["plugins"])
-        for p in self.six:
+        self.seven = list(self.data["plugins"])
+        for p in self.seven:
             p["source"]["url"] = Path(self.code, "agentik-" + p["name"]).as_uri()
 
     def tearDown(self):
@@ -411,18 +432,18 @@ class DescriptionTest(unittest.TestCase):
 
     def check_local(self):
         path = os.path.join(self.tmp.name, "m.json")
-        Path(path).write_text(json.dumps(dict(self.data, plugins=self.six)))
+        Path(path).write_text(json.dumps(dict(self.data, plugins=self.seven)))
         return check("--local", path)
 
     def test_r1_matching_checkouts_pass(self):
-        plant_all(self.code, self.six)
+        plant_all(self.code, self.seven)
         code, out, err = self.check_local()
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith(", 6 plugins, valid\n"), out)
+        self.assertTrue(out.endswith(", 7 plugins, valid\n"), out)
 
     def test_r1_a_drifted_plugin_json_fails_naming_it_and_both_texts(self):
-        plant_all(self.code, self.six)
-        at = [p["name"] for p in self.six].index("relay")
+        plant_all(self.code, self.seven)
+        at = [p["name"] for p in self.seven].index("relay")
         manifest = plant(self.code, "relay", "Resume a stopped run with /relay:resume")
         code, out, err = self.check_local()
         self.assertEqual((code, out), (1, ""))
@@ -432,7 +453,7 @@ class DescriptionTest(unittest.TestCase):
         self.assertTrue(all(where in line for line in lines), err)
         self.assertIn("description differs from the marketplace's", lines[0])
         self.assertTrue(lines[1].endswith(
-            "marketplace: %s" % json.dumps(self.six[at]["description"])), err)
+            "marketplace: %s" % json.dumps(self.seven[at]["description"])), err)
         self.assertTrue(lines[2].endswith(
             "%s: %s" % (manifest, json.dumps("Resume a stopped run with /relay:resume"))), err)
         plant(self.code, "relay", None)  # no description at all is a drift too
@@ -441,8 +462,8 @@ class DescriptionTest(unittest.TestCase):
         self.assertTrue(err.splitlines()[2].endswith(": (none)"), err)
 
     def test_r1_a_missing_checkout_fails_with_its_own_line(self):
-        plant_all(self.code, [p for p in self.six if p["name"] != "agents"])
-        at = [p["name"] for p in self.six].index("agents")
+        plant_all(self.code, [p for p in self.seven if p["name"] != "agents"])
+        at = [p["name"] for p in self.seven].index("agents")
         code, out, err = self.check_local()
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(len(err.splitlines()), 1, err)
@@ -450,7 +471,7 @@ class DescriptionTest(unittest.TestCase):
                       % (at, Path(self.code, "agentik-agents")), err)
 
     def test_r1_an_unreadable_plugin_json_fails_with_its_own_line(self):
-        plant_all(self.code, self.six)
+        plant_all(self.code, self.seven)
         manifest = Path(self.code, "agentik-session", "plugin", ".claude-plugin", "plugin.json")
         for text, said in (("{", "is not JSON"), ("[]", "is not an object")):
             manifest.write_text(text)
