@@ -43,14 +43,20 @@ TAKEN = frozenset("""
 # `PATH`, and a shell's options can have it read startup files. `SEEN` and the descriptor numbers
 # from 10 up are the proof's own. These rules do not catch every spelling: a reader of the file is
 # the rest of the guard.
+# One redirection, as a line may put it between a command's name and its options.
+REDIRECTION = r"[ \t]*(?:[0-9]*[<>]{1,3}[&|]?|&>>?)[ \t]*[^\s;&|<>()]+"
 BARRED = (
     (r"~", "holds a ~"),
     (r"\.\.", "holds a .."),
     (r"(?<![&<>])&(?![&>])", "holds a lone &, a background job"),
     (r"[<>]\(", "holds a process substitution, a background job"),
     (r"\b(?:while|until|wait|sleep|coproc|kill)\b", "holds while, until, wait, sleep, coproc or kill"),
-    (r"\b(?:command|env|exec)[ \t]+-", "holds command, env or exec with an option"),
-    (r"\b(?:sh|bash|zsh)[ \t]+(?:-c[ \t]+)*(?!-c(?:\s|$))[-+]", "holds sh, bash or zsh with an option other than -c"),
+    (r"\b(?:command|env|exec)(?:%s)*[ \t]+-" % REDIRECTION, "holds command, env or exec with an option"),
+    (r"\b(?:sh|bash|zsh)(?:[ \t]+-c(?=[ \t])|%s)*[ \t]+(?!-c(?:\s|$))[-+]" % REDIRECTION,
+     "holds sh, bash or zsh with an option other than -c"),
+    (r"(?<!\$)\{[^{}\s]*,[^{}\s]*\}", "holds a brace expansion"),
+    # `export -n PATH` and the like keep the built `PATH` from an inner shell, which then takes its own.
+    (r"\b(?:PATH|path)\b", "holds PATH or path, which name the folder of stand-ins"),
     # With job control each command has a process group of its own, which the run's kill misses.
     (r"\bset\b[^;&|\n]*?(?:[ \t][-+][a-zA-Z]*m|\bmonitor\b)",
      "holds set -m or set -o monitor, a process group of each command's own"),
@@ -59,8 +65,17 @@ BARRED = (
      "holds a descriptor of two digits or more, or one a name holds"),
     (r"[^\n\t -\x7e]", "holds a character that is not printable ASCII, a newline or a tab"),
 )
-# What the rules' second reading of a line leaves out: line continuations, quotes and backslashes.
-QUOTING = re.compile(r"""\\\n|['"\\]""")
+# What the rules' second reading of a line leaves out: line continuations, quotes, a $ before a
+# quote, and backslashes.
+QUOTING = re.compile(r"""\\\n|\$(?=['"])|['"\\]""")
+# The third reading drops line continuations and puts a letter for each escaped character, so
+# that `\>&` shows its real lone &.
+ESCAPED = re.compile(r"\\(.)", re.S)
+
+
+def readings(line):
+    """A line as the shell's text, with its quoting removed, and with its escapes made letters."""
+    return (line, QUOTING.sub("", line), ESCAPED.sub(lambda m: "" if m.group(1) == "\n" else "a", line))
 DEV_NULL = re.compile(r"(?:(?<=[\s<>])|^)/dev/null(?=[\s;&|)]|$)")
 
 LIMIT = 10
@@ -155,10 +170,10 @@ def faults(data):
             found.append("%s: the id is there twice" % name)
         ids.append(name)
         if isinstance(line, str) and line.strip():
-            readings = (line, QUOTING.sub("", line))
+            texts = readings(line)
             found += ["%s: the line %s" % (name, what) for shape, what in BARRED
-                      if any(re.search(shape, text) for text in readings)]
-            if any("/" in DEV_NULL.sub("", text) for text in readings):
+                      if any(re.search(shape, text) for text in texts)]
+            if any("/" in DEV_NULL.sub("", text) for text in texts):
                 found.append("%s: the line holds a / outside /dev/null" % name)
         else:
             found.append("%s: the line is not a text" % name)
@@ -331,7 +346,9 @@ class ShapeTest(unittest.TestCase):
                      "env COLOUR=red mimzo -i", "command mimzo -p", "exec mimzo one", "mimzo \\\n >/dev/null",
                      "echo 'mimzo' \\; </dev/null", "mimzo 3>out 2>&1 <in", "mimzo >out", "exec 3>&-; mimzo 10 >out10",
                      "{ mimzo; }>out", "echo ${colour}>out", "mimzo seen", "(exec zanby two)",
-                     "set -e; mimzo -m", "unset colour; mimzo", "set -- one; mimzo \"$1\""):
+                     "set -e; mimzo -m", "unset colour; mimzo", "set -- one; mimzo \"$1\"",
+                     "env >out mimzo -i", "sh <in -c mimzo", "mimzo 2>&1 >out; zanby",
+                     "mimzo $'one'", "echo ${colour:-red}", "{ mimzo; zanby; }"):
             with self.subTest(line=line):
                 self.assertEqual(faults(made(("red", line, []))), [])
 
@@ -374,10 +391,22 @@ class ShapeTest(unittest.TestCase):
         number = "red: the line holds a descriptor of two digits or more, or one a name holds"
         shell = "red: the line holds sh, bash or zsh with an option other than -c"
         monitor = "red: the line holds set -m or set -o monitor, a process group of each command's own"
+        braces = "red: the line holds a brace expansion"
+        names = "red: the line holds PATH or path, which name the folder of stand-ins"
         for line, fault in (
                 ("set -m; mimzo one", monitor), ("set -em; mimzo", monitor), ("set +m", monitor),
                 ("set -e -m; mimzo", monitor), ("set -o monitor; mimzo", monitor), ("set -o\tmonitor", monitor),
                 ("s'et' -'m'; mimzo", monitor), ("set \\\n-m", monitor),
+                # an escape before a real lone &, a redirection before an option, a $ before a quote,
+                # braces, and PATH kept from a command
+                ("echo \\>& mimzo one", job), ("echo \\<& mimzo one", job), ("echo a\\&& mimzo one", job),
+                ("env >out -i mimzo", option), ("command 2>out -p mimzo", option), ("exec <in -c mimzo", option),
+                ("sh >out -l -c mimzo", shell), ("bash </dev/null -l -c mimzo", shell),
+                ("sh -c >out -l mimzo", shell),
+                ("cd .$'.'", dots), ('cd .$"."', dots), ("k$'i'll one", word), ("env $'-i' mimzo", option),
+                ("{env,-i,mimzo}", braces), ("env {-i,mimzo}", braces), ("cd .{.,}", braces),
+                ("export -n PATH; sh -c mimzo", names), ("typeset +x PATH; sh -c mimzo", names),
+                ("unset P'AT'H; sh -c mimzo", names), ("path=(); sh -c mimzo", names),
                 ("mimzo ..", dots), ('cd "."".";', dots), ('cd ".".', dots), ("cd .\\\n.", dots),
                 ("k'i'll one", word), ('mimzo; "kill" one', word), ("k\\ill one", word), ("wa\\\nit", word),
                 ("command -p mimzo", option), ("env -i mimzo", option), ("env - mimzo", option),
