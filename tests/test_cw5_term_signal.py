@@ -479,6 +479,73 @@ class DefaultEndTest(_Signals):
         self.assertEqual(self._end_in_write(None), [(signal.SIGTERM, True)])
 
 
+def _guard():
+    """A patch for `signal.raise_signal` that counts a raise whose action is the default instead
+    of ending this process, and passes every other raise on; returns (the count, the patch)."""
+    ended, real = [], signal.raise_signal
+
+    def guard(sig):
+        if signal.getsignal(sig) == signal.SIG_DFL:
+            ended.append(sig)
+            return
+        real(sig)
+
+    return ended, mock.patch.object(signal, "raise_signal", guard)
+
+
+def _drain(fd):
+    os.set_blocking(fd, False)
+    try:
+        return os.read(fd, 4096).decode("ascii")
+    except BlockingIOError:
+        return ""
+
+
+class ShowInFlightEndTest(_Signals):
+    """Brief 4, F1: a default end that comes while the write in flight carries the cursor's show
+    (`close`, `close(final_lines)`, the show before a ^Z stop) owes that show, though the region
+    already counts the cursor as shown: it reaches the descriptor, and the process ends shown."""
+
+    def test_a_default_sigterm_in_closes_show_ends_the_child_with_the_cursor_shown(self):
+        for call in ("region.close()", 'region.close(["done one", "done two"])'):
+            with self.subTest(call=call):
+                code = textwrap.dedent("""
+                    import signal, sys
+                    sys.path.insert(0, %r)
+                    sys.path.insert(0, %r)
+                    import test_cw5_term_signal as t
+                    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                    raw, region = t._region(signal.SIGTERM, fd=1)
+                    raw.armed = False
+                    region.draw(["row one", "row two"])
+                    raw.armed = True    # the write that carries the show
+                    %s
+                    sys.exit(3)
+                """) % (LIB, HERE, call)
+                p = subprocess.run([PY, "-c", code], capture_output=True, timeout=60)
+                out = p.stdout.decode("utf-8", "replace")
+                err = p.stderr.decode("utf-8", "replace")
+                self.assertEqual(p.returncode, -signal.SIGTERM, err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(_last_cursor(out), "show", repr(out[-20:]))
+
+    @unittest.skipIf(SIGTSTP is None, "no SIGTSTP here")
+    def test_a_default_sigterm_in_the_show_before_a_stop_shows_on_the_descriptor(self):
+        r, w = os.pipe()
+        for fd in (r, w):
+            self.addCleanup(os.close, fd)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        raw, region = self.region(signal.SIGTERM, armed=False)
+        raw.desc = w
+        region.draw(["row one"])
+        raw.armed = True    # the stop's own show
+        ended, patch = _guard()
+        with patch:
+            signal.raise_signal(SIGTSTP)
+        self.assertEqual(ended, [signal.SIGTERM])
+        self.assertEqual(_drain(r), term.SHOW_CURSOR)
+
+
 class OutsideAWriteTest(_Signals):
     def test_a_sigint_between_draws_shows_the_cursor_at_once(self):
         raw, region = self.region(signal.SIGINT, armed=False)

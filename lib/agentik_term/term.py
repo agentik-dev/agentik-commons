@@ -1203,9 +1203,12 @@ class LiveRegion:
         descriptor and never through the buffered stream, whose write is in flight. It waits
         at most END_WAIT seconds in all for the descriptor to take them, so a slow reader still
         gets the show; a descriptor still full at the bound, a closed pipe or a stream with no
-        descriptor is skipped, so the process ends soon even when nobody reads its output."""
+        descriptor is skipped, so the process ends soon even when nobody reads its output.
+        The show is owed when the cursor is hidden and also when the write in flight carries
+        the show itself (`close`, the show before a ^Z stop), whose `_hidden` is already false."""
+        owe_show = self._hidden or SHOW_CURSOR in self._in_flight
         data = ((SYNC_END if SYNC_BEGIN in self._in_flight else "") + (
-            SHOW_CURSOR if self._hidden else "")).encode("ascii")
+            SHOW_CURSOR if owe_show else "")).encode("ascii")
         if not data:
             return
         try:
