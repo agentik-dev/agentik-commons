@@ -4,21 +4,21 @@
 Usage: marketplace-check [--local] [FILE]
 
 FILE defaults to `.claude-plugin/marketplace.json`. The file is a JSON object
-named `agentik`, with `owner.name`, and seven plugins, each named once: the seven
-public tools, session, decisions, respeak, relay, agents, observer and consult. Each tool's
+named `agentik`, with `owner.name`, and eight plugins, each named once: the eight
+public tools, session, decisions, respeak, relay, agents, observer, consult and spec. Each tool's
 `source` is `{"source": "git-subdir", "url": ..., "path": "plugin"}`, its url
 `https://github.com/agentik-dev/agentik-<name>.git`. Every `version` is
 plugin.json's: an entry holding one is a problem line.
 
 Under `--local` (the file `make local-marketplace` writes) each url is a
-`file://` url whose last path segment is `agentik-<name>`; the seven are still
+`file://` url whose last path segment is `agentik-<name>`; the eight are still
 required, `suite` is refused when present, and the file may hold further entries
-after the seven, from the owner's overlay (a plugin whose repo is not public).
-Each further entry has the same shape as the seven's: a name matching
+after the eight, from the owner's overlay (a plugin whose repo is not public).
+Each further entry has the same shape as the eight's: a name matching
 `[a-z][a-z0-9]*(-[a-z0-9]+)*`, every name once (so an overlay that repeats one
-of the seven fails), `git-subdir`, a `file://` url whose last segment is
+of the eight fails), `git-subdir`, a `file://` url whose last segment is
 `agentik-<name>` and `path` `plugin`, and holds no `version`. The valid line
-counts the entries found. Without `--local` the file holds exactly the seven, on
+counts the entries found. Without `--local` the file holds exactly the eight, on
 their public urls.
 
 The marketplace's `description` is the source of the text `/plugin` shows
@@ -42,7 +42,7 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 NAME = "agentik"
-TOOLS = ("session", "decisions", "respeak", "relay", "agents", "observer", "consult")
+TOOLS = ("session", "decisions", "respeak", "relay", "agents", "observer", "consult", "spec")
 SUITE = "suite"
 PUBLISHED = TOOLS
 PUBLIC = "https://github.com/agentik-dev/agentik-%s.git"

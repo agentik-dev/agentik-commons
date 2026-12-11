@@ -49,27 +49,27 @@ class Fixture(unittest.TestCase):
         return check(path)
 
     def on_file(self, first):
-        """The seven on file:// urls, each checkout matching, save the first entry's
+        """The eight on file:// urls, each checkout matching, save the first entry's
         description, set on both sides to `first` (ABSENT leaves it out of both)."""
-        seven = [dict(p, source=dict(p["source"])) for p in self.data["plugins"]]
-        for p in seven:
+        eight = [dict(p, source=dict(p["source"])) for p in self.data["plugins"]]
+        for p in eight:
             p["source"]["url"] = Path(self.code, "agentik-" + p["name"]).as_uri()
         if first is ABSENT:
-            del seven[0]["description"]
+            del eight[0]["description"]
         else:
-            seven[0]["description"] = first
-        for p in seven:
+            eight[0]["description"] = first
+        for p in eight:
             plant(self.code, p["name"], p.get("description", ABSENT))
         path = os.path.join(self.tmp.name, "local.json")
-        Path(path).write_text(json.dumps(dict(self.data, plugins=seven)))
-        return seven[0]["name"], check("--local", path)
+        Path(path).write_text(json.dumps(dict(self.data, plugins=eight)))
+        return eight[0]["name"], check("--local", path)
 
 
 class N337BothSidesTest(Fixture):
     def test_matching_strings_pass(self):
         _, (code, out, err) = self.on_file("A made-up text.")
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith(", 7 plugins, valid\n"), out)
+        self.assertTrue(out.endswith(", 8 plugins, valid\n"), out)
 
     def test_both_absent_is_drift(self):
         name, (code, out, err) = self.on_file(ABSENT)
