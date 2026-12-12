@@ -325,7 +325,7 @@ def _run(ctx, steps, broken):
             ctx.table, ctx.text = one["rows"], one["doc"] and one["doc"]["value"]
             start = time.monotonic_ns()
             try:
-                fn(ctx, *m.groups())
+                _never_ran(fn(ctx, *m.groups()))
                 result = {"status": "passed"}
             except KeyboardInterrupt:
                 raise
@@ -336,6 +336,16 @@ def _run(ctx, steps, broken):
         entry["result"] = result
         out.append(entry)
     return out, broken
+
+
+def _never_ran(value):
+    """Raise where a step's call returned a coroutine, a generator or an async generator,
+    whose body never ran; a coroutine or generator is closed first, so no warning is left."""
+    if inspect.iscoroutine(value) or inspect.isgenerator(value) or inspect.isasyncgen(value):
+        if not inspect.isasyncgen(value):
+            value.close()
+        raise TypeError("the step returned a %s, so its body never ran"
+                        % type(value).__name__)
 
 
 def _cleanups(ctx):

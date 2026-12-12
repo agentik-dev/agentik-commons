@@ -392,6 +392,27 @@ class RefusalTest(Base):
                     "bound to a coroutine or generator function, whose body a call never runs"])
                 self.assertEqual(self.ran(), [])
 
+    def test_a_step_whose_call_returns_a_coroutine_or_generator_fails(self):
+        self.write("features/a.feature", "Feature: f\n  Scenario: s\n    Then it never runs\n")
+        for body in (
+                "import functools\n\n\ndef deco(fn):\n    @functools.wraps(fn)\n"
+                "    def inner(*args):\n        return fn(*args)\n    return inner\n\n\n"
+                "@step(r'it never runs')\n@deco\nasync def check(ctx):\n    assert False\n",
+                "class Check:\n    async def __call__(self, ctx):\n        assert False\n\n\n"
+                "step(r'it never runs')(Check())\n",
+                "def body(ctx):\n    assert False\n    yield\n\n\n"
+                "step(r'it never runs')(lambda ctx: body(ctx))\n"):
+            with self.subTest(body=body):
+                self.write("features/steps/later.py", "from gherkin_run import step\n\n\n"
+                           + body)
+                p = self.run_tool("--out", "out/report.json", "features")
+                self.assertEqual((p.returncode, p.stdout),
+                                 (1, "features/a.feature:2 failed s\n"), p.stderr)
+                self.assertIn("so its body never ran", p.stderr)
+                self.assertNotIn("RuntimeWarning", p.stderr)
+                steps = self.report()[0]["elements"][0]["steps"]
+                self.assertEqual([s["result"]["status"] for s in steps], ["failed"])
+
     def test_asserts_stripped(self):
         self.write("features/a.feature", "Feature: f\n  Scenario: s\n    Given a widget\n"
                    "    Then the scenario fails\n")
