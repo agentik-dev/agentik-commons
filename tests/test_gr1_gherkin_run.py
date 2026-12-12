@@ -302,6 +302,21 @@ class RefusalTest(Base):
         self.assertIn("bound twice", p.stderr)
         self.assertEqual(self.ran(), [])
 
+    def test_a_coroutine_or_generator_step_function(self):
+        self.write("features/a.feature", VALID)
+        for body in ("@step(r'it never runs')\nasync def check(ctx):\n    assert False\n",
+                     "@step(r'it never runs')\ndef check(ctx):\n    assert False\n"
+                     "    yield\n"):
+            with self.subTest(body=body):
+                self.write("features/steps/later.py", "from gherkin_run import step\n\n\n"
+                           + body)
+                p = self.run_tool("features")
+                self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                self.assertEqual(p.stderr.splitlines(), [
+                    "gherkin-run: features/steps/later.py: the step pattern 'it never runs' is "
+                    "bound to a coroutine or generator function, whose body a call never runs"])
+                self.assertEqual(self.ran(), [])
+
     def test_asserts_stripped(self):
         self.write("features/a.feature", "Feature: f\n  Scenario: s\n    Given a widget\n"
                    "    Then the scenario fails\n")

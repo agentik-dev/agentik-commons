@@ -25,8 +25,8 @@ path:line and exit 2: Rule, Examples outside an outline, a table row with no ste
 outside a scenario, a file with no Feature, a `# language:` line that is not English, an
 outline with no Examples, a second Feature or Background, a Background after a scenario,
 tags before no title, text after a step, a row whose cells differ in number from its
-table's first row, a step with a table and a doc string. A step pattern bound twice is
-exit 2 as well.
+table's first row, a step with a table and a doc string. A step pattern bound twice, or
+bound to a coroutine or generator function, is exit 2 as well.
 
 The report: a feature's uri is its path from the working folder; a plain scenario is one
 element at its keyword line; each Examples row is one element at the row's line, with the
@@ -41,6 +41,7 @@ The runner refuses to run with asserts stripped (python -O or PYTHONOPTIMIZE).
 """
 
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -416,11 +417,17 @@ def _load(steps_dir):
         spec = importlib.util.spec_from_file_location(label, path)
         mod = importlib.util.module_from_spec(spec)
         sys.modules[label] = mod
+        bound = len(STEPS)
         try:
             spec.loader.exec_module(mod)
         except (Exception, SystemExit):
             sys.stderr.write(traceback.format_exc())
             return "%s: the steps file did not load" % path
+        for rx, fn in STEPS[bound:]:
+            if (inspect.iscoroutinefunction(fn) or inspect.isgeneratorfunction(fn)
+                    or inspect.isasyncgenfunction(fn)):
+                return ("%s: the step pattern %r is bound to a coroutine or generator "
+                        "function, whose body a call never runs" % (path, rx.pattern))
     seen = set()
     for rx, _ in STEPS:
         if rx.pattern in seen:
