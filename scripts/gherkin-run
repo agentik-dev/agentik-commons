@@ -37,6 +37,7 @@ hook. A scenario with no step fails. One line a scenario on standard output:
 <uri>:<line> passed|failed <name>.
 
 Exit 0 when every scenario passed, 1 when one did not, 2 on a refusal or a usage error.
+The runner refuses to run with asserts stripped (python -O or PYTHONOPTIMIZE).
 """
 
 import importlib.util
@@ -452,6 +453,10 @@ def main(argv):
         return _usage("no feature file or folder named")
     if out:
         out = os.path.abspath(out)
+    if sys.flags.optimize:
+        print("gherkin-run: Python runs with asserts stripped (-O or PYTHONOPTIMIZE), so a "
+              "step's assert would never fail; run it without them.", file=sys.stderr)
+        return 2
     files = _files(paths)
     if files is None:
         return 2

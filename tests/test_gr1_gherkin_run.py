@@ -302,6 +302,16 @@ class RefusalTest(Base):
         self.assertIn("bound twice", p.stderr)
         self.assertEqual(self.ran(), [])
 
+    def test_asserts_stripped(self):
+        self.write("features/a.feature", "Feature: f\n  Scenario: s\n    Given a widget\n"
+                   "    Then the scenario fails\n")
+        p = self.run_tool("--out", "out/report.json", "features", PYTHONOPTIMIZE="1")
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertEqual(len(p.stderr.splitlines()), 1, p.stderr)
+        self.assertIn("asserts stripped", p.stderr)
+        self.assertEqual(self.ran(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.top, "out")))
+
     def test_more_outside_the_subset(self):
         for text, line in (
                 ("Feature: f\n  Scenario Outline: o\n    Given a widget\n", 2),
