@@ -17,6 +17,8 @@
 # with no LICENSE, or one that is a folder or a symlink, gets neither.
 # A repo that already has scripts/shell-lines.json as a regular file, not a symlink, gets commons'
 # there, mode 644, listed in the same file (packet lc1-line-corpus); any other repo gets none.
+# The same holds for scripts/gherkin-run, mode 755, and scripts/gherkin-lines.json, mode 644, each
+# on its own (packet gr1-gherkin-run R6).
 #
 # A repo with a plugin/lib/ also gets, in the same file, scripts/agentik_install.py
 # at plugin/lib/agentik_install.py, scripts/agentik_records.py, the records root's resolver
@@ -165,6 +167,9 @@ table() {
 	if [ -f "$target/scripts/screen.yaml" ] && ! [ -L "$target/scripts/screen.yaml" ]; then
 		echo "templates/screen.yaml scripts/screen.yaml 644 y"
 	fi
+	# The feature runner and its cases, each for a repo that has it (packet gr1-gherkin-run R6).
+	[ -f "$target/scripts/gherkin-run" ] && ! [ -L "$target/scripts/gherkin-run" ] && echo "scripts/gherkin-run scripts/gherkin-run 755 y"
+	[ -f "$target/scripts/gherkin-lines.json" ] && ! [ -L "$target/scripts/gherkin-lines.json" ] && echo "scripts/gherkin-lines.json scripts/gherkin-lines.json 644 y"
 	if [ -n "$tool" ]; then
 		echo "scripts/agentik_install.py plugin/lib/agentik_install.py 644 y"
 		echo "scripts/agentik_records.py plugin/lib/agentik_records.py 644 y"

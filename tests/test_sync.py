@@ -128,6 +128,41 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(Path(self.repo, "scripts", "vendored.sha256").read_text(), expected)
         self.assertEqual(sorted(os.listdir(self.repo)), [".git", "scripts"])
 
+    def test_the_feature_runner_and_its_cases_land_where_the_repo_has_them(self):
+        # packet gr1-gherkin-run R6: each at its mode, listed, and read current by --check
+        scripts = Path(self.repo, "scripts")
+        scripts.mkdir()
+        Path(scripts, "gherkin-run").write_text("an older runner\n")
+        Path(scripts, "gherkin-lines.json").write_text("{}\n")
+        code, out, err = sync(self.repo)
+        self.assertEqual((code, err), (0, ""))
+        rows = Path(scripts, "vendored.sha256").read_text().splitlines()
+        for name, mode in (("gherkin-run", 0o755), ("gherkin-lines.json", 0o644)):
+            placed = Path(scripts, name)
+            self.assertEqual(placed.read_bytes(), Path(ROOT, "scripts", name).read_bytes(), name)
+            self.assertEqual(placed.stat().st_mode & 0o777, mode, name)
+            digest = hashlib.sha256(placed.read_bytes()).hexdigest()
+            self.assertIn("%s  scripts/%s" % (digest, name), rows)
+        self.assertEqual(verify(self.repo)[0], 0)
+        self.assertEqual(sync("--check", self.repo)[0], 0)
+
+    def test_a_repo_without_the_feature_runner_gets_neither(self):
+        # packet gr1-gherkin-run R6: absent or a link, nothing is placed or listed
+        code, out, err = sync(self.repo)
+        self.assertEqual((code, err), (0, ""))
+        scripts = Path(self.repo, "scripts")
+        self.assertFalse(Path(scripts, "gherkin-run").exists())
+        self.assertFalse(Path(scripts, "gherkin-lines.json").exists())
+        Path(scripts, "gherkin-lines.json").write_text("{}\n")
+        os.symlink("elsewhere", str(Path(scripts, "gherkin-run")))
+        code, out, err = sync(self.repo)
+        self.assertEqual((code, err), (0, ""))
+        names = [r.split("  ", 1)[1] for r in Path(scripts, "vendored.sha256").read_text().splitlines()]
+        self.assertNotIn("scripts/gherkin-run", names)
+        self.assertIn("scripts/gherkin-lines.json", names)
+        self.assertTrue(Path(scripts, "gherkin-run").is_symlink())
+        self.assertEqual(os.readlink(str(Path(scripts, "gherkin-run"))), "elsewhere")
+
 
 PLACED = {"plugin/lib/agentik_install.py": "scripts/agentik_install.py",
           "plugin/lib/agentik_records.py": "scripts/agentik_records.py",  # packet rr2-records-resolver R7
