@@ -341,6 +341,22 @@ class OutTest(Base):
         self.assertTrue(p.stderr.startswith("gherkin-run: out/report.json: "), p.stderr)
         self.assertEqual(self.tmp_left(), [])
 
+    def test_an_out_that_names_an_input_is_refused(self):
+        self.write("features/a.feature", VALID)
+        for out, named in (("features/a.feature", "features/a.feature"),
+                           ("features/b.feature", "features"),
+                           ("features/steps/steps.py", "features/a.feature"),
+                           ("features/steps/new.py", "features")):
+            with self.subTest(out=out, named=named):
+                p = self.run_tool("--out", out, named)
+                self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                self.assertTrue(p.stderr.startswith("gherkin-run: %s: --out names an input"
+                                                    % out), p.stderr)
+                self.assertEqual(self.read("features/a.feature"), VALID)
+                self.assertEqual(self.read("features/steps/steps.py"), STEPS)
+                self.assertFalse(os.path.exists(os.path.join(self.top, "features/b.feature")))
+                self.assertEqual(self.ran(), [])
+
     def test_an_earlier_report_is_removed_by_a_refused_run(self):
         for text, env in (("Feature: f\n  Rule: r\n", {}), (VALID, {"PYTHONOPTIMIZE": "1"})):
             with self.subTest(text=text, env=env):

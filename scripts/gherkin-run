@@ -410,6 +410,17 @@ def _usage(why):
     return 2
 
 
+def _an_input(out, paths, steps_dir):
+    """Whether the report path `out` is a named file, or a .feature or .py file inside a
+    named folder or the steps folder."""
+    real = os.path.realpath(out)
+    if any(real == os.path.realpath(path) for path in paths):
+        return True
+    folders = [os.path.realpath(path) for path in paths + [steps_dir] if os.path.isdir(path)]
+    return real.endswith((".feature", ".py")) and any(
+        real.startswith(folder.rstrip(os.sep) + os.sep) for folder in folders)
+
+
 def _ready(out):
     """None when a report can be written at the absolute path `out`, else why not; its
     folder is made."""
@@ -521,6 +532,11 @@ def main(argv):
     given = out
     if out:
         out = os.path.abspath(out)
+        if _an_input(out, paths, steps_dir):
+            print("gherkin-run: %s: --out names an input of this run: a named feature file, "
+                  "or a .feature or .py file in a named folder or the steps folder" % given,
+                  file=sys.stderr)
+            return 2
         try:
             if os.path.lexists(out) and not os.path.isdir(out):
                 os.unlink(out)
