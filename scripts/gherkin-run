@@ -37,7 +37,10 @@ hook. A scenario with no step of its own fails; a Background's steps do not coun
 line a scenario on standard output: <uri>:<line> passed|failed <name>.
 
 Exit 0 when every scenario passed, 1 when one did not, 2 on a refusal or a usage error.
-The runner refuses to run with asserts stripped (python -O or PYTHONOPTIMIZE).
+The runner refuses to run with asserts stripped (python -O or PYTHONOPTIMIZE). A report
+left at --out by an earlier run is removed first, and a --out that cannot be written is
+exit 2 before any step runs. A step that raises fails its scenario, whatever it raises but
+KeyboardInterrupt.
 """
 
 import importlib.util
@@ -324,7 +327,9 @@ def _run(ctx, steps, broken):
             try:
                 fn(ctx, *m.groups())
                 result = {"status": "passed"}
-            except (Exception, SystemExit):
+            except KeyboardInterrupt:
+                raise
+            except BaseException:
                 result, broken = {"status": "failed", "error_message": traceback.format_exc()}, True
                 sys.stderr.write(result["error_message"])
             result["duration"] = time.monotonic_ns() - start
@@ -341,7 +346,9 @@ def _cleanups(ctx):
         try:
             fn()
             result = {"status": "passed"}
-        except (Exception, SystemExit):
+        except KeyboardInterrupt:
+            raise
+        except BaseException:
             result = {"status": "failed", "error_message": traceback.format_exc()}
             sys.stderr.write(result["error_message"])
         result["duration"] = time.monotonic_ns() - start
@@ -356,14 +363,16 @@ def run_feature(feature, uri):
     carried = [] if background is None else [_step(s, {}) for s in background["steps"]]
     for one in feature["scenarios"]:
         ctx, ran, broken, here = Context(), [], False, os.getcwd()
-        if background is not None:
-            ran, broken = _run(ctx, carried, False)
-            elements.append({"keyword": background["keyword"], "name": background["name"],
-                             "line": background["line"], "description": "",
-                             "type": "background", "steps": ran})
-        steps, broken = _run(ctx, one["steps"], broken)
-        hooks = _cleanups(ctx)
-        os.chdir(here)
+        try:
+            if background is not None:
+                ran, broken = _run(ctx, carried, False)
+                elements.append({"keyword": background["keyword"],
+                                 "name": background["name"], "line": background["line"],
+                                 "description": "", "type": "background", "steps": ran})
+            steps, broken = _run(ctx, one["steps"], broken)
+        finally:
+            hooks = _cleanups(ctx)
+            os.chdir(here)
         passed = bool(steps) and all(e["result"]["status"] == "passed"
                                             for e in ran + steps + hooks)
         element = {"id": "%s;%d" % (uri, one["line"]), "keyword": one["keyword"],
@@ -383,6 +392,41 @@ def run_feature(feature, uri):
 def _usage(why):
     print("gherkin-run: %s\n%s" % (why, USAGE), file=sys.stderr)
     return 2
+
+
+def _ready(out):
+    """None when a report can be written at the absolute path `out`, else why not; its
+    folder is made."""
+    if os.path.isdir(out):
+        return "Is a directory"
+    probe = "%s.%d.tmp" % (out, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(probe, "w", encoding="utf-8"):
+            pass
+        os.unlink(probe)
+    except OSError as exc:
+        return exc.strerror or str(exc)
+    return None
+
+
+def _write(out, report):
+    """Write the report through a temporary file, removed on a failure; None, or why not."""
+    temp = "%s.%d.tmp" % (out, os.getpid())
+    try:
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=1)
+            handle.write("\n")
+        os.replace(temp, out)
+    except OSError as exc:
+        return exc.strerror or str(exc)
+    finally:
+        if os.path.lexists(temp):
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+    return None
 
 
 def _files(paths):
@@ -458,8 +502,15 @@ def main(argv):
         i += 1
     if not paths:
         return _usage("no feature file or folder named")
+    given = out
     if out:
         out = os.path.abspath(out)
+        try:
+            if os.path.lexists(out) and not os.path.isdir(out):
+                os.unlink(out)
+        except OSError as exc:
+            print("gherkin-run: %s: %s" % (given, exc.strerror), file=sys.stderr)
+            return 2
     if sys.flags.optimize:
         print("gherkin-run: Python runs with asserts stripped (-O or PYTHONOPTIMIZE), so a "
               "step's assert would never fail; run it without them.", file=sys.stderr)
@@ -493,6 +544,10 @@ def main(argv):
     if not os.path.isdir(steps_dir):
         print("gherkin-run: %s: the steps folder does not exist" % steps_dir, file=sys.stderr)
         return 2
+    problem = out and _ready(out)
+    if problem:
+        print("gherkin-run: %s: %s" % (given, problem), file=sys.stderr)
+        return 2
     problem = _load(steps_dir)
     if problem:
         print("gherkin-run: %s" % problem, file=sys.stderr)
@@ -502,14 +557,10 @@ def main(argv):
         written, passed = run_feature(feature, uri)
         report.append(written)
         ok = ok and passed
-    if out:
-        folder = os.path.dirname(out)
-        os.makedirs(folder, exist_ok=True)
-        temp = "%s.%d.tmp" % (out, os.getpid())
-        with open(temp, "w", encoding="utf-8") as handle:
-            json.dump(report, handle, indent=1)
-            handle.write("\n")
-        os.replace(temp, out)
+    problem = out and _write(out, report)
+    if problem:
+        print("gherkin-run: %s: %s" % (given, problem), file=sys.stderr)
+        return 2
     return 0 if ok else 1
 
 

@@ -161,7 +161,8 @@ class FileTest(Base):
                 names.update(a.name.split(".")[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom):
                 names.add(node.module.split(".")[0])
-        stdlib = {"importlib", "json", "os", "re", "sys", "time", "traceback", "types"}
+        stdlib = {"importlib", "inspect", "json", "os", "re", "sys", "time", "traceback",
+                  "types"}
         self.assertLessEqual(names, stdlib)
 
     def test_help_prints_the_usage_and_the_subset(self):
@@ -264,6 +265,72 @@ class ReportTest(Base):
         p = self.run_tool("features")
         self.assertEqual((p.returncode, p.stdout), (1, "features/one.feature:5 failed empty\n"
                                                     "features/one.feature:7 passed full\n"))
+
+
+    def test_a_base_exception_fails_its_scenario_and_the_run_goes_on(self):
+        self.write("features/steps/stop.py", "from gherkin_run import step\n\n\n"
+                   "class Stop(BaseException):\n    pass\n\n\n"
+                   "@step(r'the step stops')\ndef stop(ctx):\n    raise Stop('halt')\n")
+        self.write("features/one.feature", (
+            "Feature: f\n  Scenario: stops\n    Given a cleanup named one\n"
+            "    When the step stops\n    Then a widget\n  Scenario: after\n    Given a widget\n"))
+        p = self.run_tool("--out", "out/report.json", "features")
+        self.assertEqual((p.returncode, p.stdout), (1, "features/one.feature:2 failed stops\n"
+                                                    "features/one.feature:6 passed after\n"),
+                         p.stderr)
+        self.assertEqual(self.ran(), ["cleanup one", "widget"])
+        self.assertEqual([s["result"]["status"] for s in self.report()[0]["elements"][0]["steps"]],
+                         ["passed", "failed", "skipped"])
+
+
+class OutTest(Base):
+    """F6: --out is checked before any step runs, its temporary file never left behind, and
+    an earlier report at that path removed once the arguments parse."""
+
+    def tmp_left(self):
+        return [name for here, _, names in os.walk(self.top) for name in names
+                if name.endswith(".tmp")]
+
+    def test_an_out_path_that_cannot_be_written(self):
+        self.write("features/a.feature", VALID)
+        self.write("afile", "")
+        os.makedirs(os.path.join(self.top, "folder"))
+        os.makedirs(os.path.join(self.top, "ro"))
+        os.chmod(os.path.join(self.top, "ro"), 0o555)
+        cases = ["afile/r.json", "folder"]
+        if os.geteuid() != 0:
+            cases.append("ro/r.json")
+        try:
+            for out in cases:
+                with self.subTest(out=out):
+                    p = self.run_tool("--out", out, "features")
+                    self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                    self.assertEqual(len(p.stderr.splitlines()), 1, p.stderr)
+                    self.assertTrue(p.stderr.startswith("gherkin-run: %s: " % out), p.stderr)
+                    self.assertEqual(self.ran(), [])
+                    self.assertEqual(self.tmp_left(), [])
+        finally:
+            os.chmod(os.path.join(self.top, "ro"), 0o755)
+
+    def test_the_temporary_file_is_removed_when_the_write_fails(self):
+        self.write("features/steps/block.py", "import os\n\nfrom gherkin_run import step\n\n\n"
+                   "@step(r'a folder takes the report path')\ndef block(ctx):\n"
+                   "    os.makedirs('out/report.json')\n")
+        self.write("features/a.feature", "Feature: f\n  Scenario: s\n"
+                   "    Given a folder takes the report path\n")
+        p = self.run_tool("--out", "out/report.json", "features")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertTrue(p.stderr.startswith("gherkin-run: out/report.json: "), p.stderr)
+        self.assertEqual(self.tmp_left(), [])
+
+    def test_an_earlier_report_is_removed_by_a_refused_run(self):
+        for text, env in (("Feature: f\n  Rule: r\n", {}), (VALID, {"PYTHONOPTIMIZE": "1"})):
+            with self.subTest(text=text, env=env):
+                self.write("out/report.json", "[]\n")
+                self.write("features/a.feature", text)
+                p = self.run_tool("--out", "out/report.json", "features", **env)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertFalse(os.path.exists(os.path.join(self.top, "out", "report.json")))
 
 
 class RefusalTest(Base):
