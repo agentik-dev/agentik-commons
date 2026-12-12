@@ -381,6 +381,23 @@ class StepsTest(Base):
         steps = self.report()[0]["elements"][0]["steps"]
         self.assertEqual(steps[0]["doc_string"]["value"], "Scenario: held text\n  indented")
 
+    def test_a_step_that_changes_folder_moves_neither_the_report_nor_the_next_scenario(self):
+        self.write("features/steps/move.py", "import os\n\nfrom gherkin_run import step\n\n\n"
+                   "@step(r'the step moves to (\\w+)')\ndef move(ctx, where):\n"
+                   "    os.makedirs(where, exist_ok=True)\n    os.chdir(where)\n")
+        self.write("features/one.feature", (
+            "Feature: f\n  Scenario: moves\n    Given the step moves to elsewhere\n"
+            "    Then the scenario fails\n  Scenario: stays\n    Given a widget\n"))
+        p = self.run_tool("--out", "out/report.json", "features")
+        self.assertEqual(p.stdout.splitlines(), ["features/one.feature:2 failed moves",
+                                                 "features/one.feature:5 passed stays"],
+                         p.stderr)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.ran(), ["widget"])
+        self.assertFalse(os.path.exists(os.path.join(self.top, "elsewhere", "out")))
+        self.assertEqual([s["result"]["status"] for s in self.report()[0]["elements"][0]["steps"]],
+                         ["passed", "failed"])
+
     def test_tags_with_a_comment_and_an_english_header(self):
         self.write("features/one.feature", "# language: en\n@a @b # a note @c\nFeature: f\n"
                    "  @d  #e\n  Scenario: s\n    Given a widget\n")

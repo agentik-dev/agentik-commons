@@ -353,7 +353,7 @@ def run_feature(feature, uri):
     elements, ok, background = [], True, feature["background"]
     carried = [] if background is None else [_step(s, {}) for s in background["steps"]]
     for one in feature["scenarios"]:
-        ctx, ran, broken = Context(), [], False
+        ctx, ran, broken, here = Context(), [], False, os.getcwd()
         if background is not None:
             ran, broken = _run(ctx, carried, False)
             elements.append({"keyword": background["keyword"], "name": background["name"],
@@ -361,6 +361,7 @@ def run_feature(feature, uri):
                              "type": "background", "steps": ran})
         steps, broken = _run(ctx, one["steps"], broken)
         hooks = _cleanups(ctx)
+        os.chdir(here)
         passed = bool(ran or steps) and all(e["result"]["status"] == "passed"
                                             for e in ran + steps + hooks)
         element = {"id": "%s;%d" % (uri, one["line"]), "keyword": one["keyword"],
@@ -449,6 +450,8 @@ def main(argv):
         i += 1
     if not paths:
         return _usage("no feature file or folder named")
+    if out:
+        out = os.path.abspath(out)
     files = _files(paths)
     if files is None:
         return 2
@@ -488,7 +491,7 @@ def main(argv):
         report.append(written)
         ok = ok and passed
     if out:
-        folder = os.path.dirname(os.path.abspath(out))
+        folder = os.path.dirname(out)
         os.makedirs(folder, exist_ok=True)
         temp = "%s.%d.tmp" % (out, os.getpid())
         with open(temp, "w", encoding="utf-8") as handle:
