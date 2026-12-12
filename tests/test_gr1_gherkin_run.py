@@ -258,6 +258,14 @@ class ReportTest(Base):
         self.assertEqual((p.returncode, p.stdout), (1, "features/one.feature:2 failed empty\n"))
 
 
+    def test_a_scenario_with_no_step_of_its_own_under_a_background_fails(self):
+        self.write("features/one.feature", "Feature: f\n  Background:\n    Given a widget\n\n"
+                   "  Scenario: empty\n\n  Scenario: full\n    Given a widget\n")
+        p = self.run_tool("features")
+        self.assertEqual((p.returncode, p.stdout), (1, "features/one.feature:5 failed empty\n"
+                                                    "features/one.feature:7 passed full\n"))
+
+
 class RefusalTest(Base):
     """R2: each refusal is path:line and exit 2, before any step of any file runs."""
 

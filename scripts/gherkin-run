@@ -33,8 +33,8 @@ element at its keyword line; each Examples row is one element at the row's line,
 tags of the feature, the outline and that row's table; a Background is one background
 element before each scenario. A step no pattern matches is undefined, a step two patterns
 match is ambiguous, and each later step of the scenario is skipped; a cleanup is an after
-hook. A scenario with no step fails. One line a scenario on standard output:
-<uri>:<line> passed|failed <name>.
+hook. A scenario with no step of its own fails; a Background's steps do not count. One
+line a scenario on standard output: <uri>:<line> passed|failed <name>.
 
 Exit 0 when every scenario passed, 1 when one did not, 2 on a refusal or a usage error.
 The runner refuses to run with asserts stripped (python -O or PYTHONOPTIMIZE).
@@ -364,7 +364,7 @@ def run_feature(feature, uri):
         steps, broken = _run(ctx, one["steps"], broken)
         hooks = _cleanups(ctx)
         os.chdir(here)
-        passed = bool(ran or steps) and all(e["result"]["status"] == "passed"
+        passed = bool(steps) and all(e["result"]["status"] == "passed"
                                             for e in ran + steps + hooks)
         element = {"id": "%s;%d" % (uri, one["line"]), "keyword": one["keyword"],
                    "name": one["name"], "line": one["line"], "description": "",
