@@ -400,5 +400,38 @@ class StepsTest(Base):
                          p.stderr)
 
 
+class CaseFileTest(unittest.TestCase):
+    """R5: the runner's parser over every case of scripts/gherkin-lines.json; each element's
+    line and tags held to the reader's tests there, and each refusal to its line."""
+
+    NAMED = {"plain", "tagged-feature", "background", "outline-two-tables", "spellings",
+             "doc-string-keyword-line", "tag-comment", "rule", "examples-outside-outline",
+             "row-with-no-step", "step-outside-scenario", "no-feature", "language-fr"}
+
+    def test_the_cases_the_packet_names_are_there(self):
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        self.assertEqual(data["schema"], "agentik.gherkin-lines/1")
+        ids = [case["id"] for case in data["cases"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertLessEqual(self.NAMED, set(ids))
+        self.assertEqual(oct(CASES.stat().st_mode & 0o777), oct(0o644))
+
+    def test_every_case(self):
+        runner = load()
+        for case in json.loads(CASES.read_text(encoding="utf-8"))["cases"]:
+            with self.subTest(case=case["id"]):
+                if "refused" in case:
+                    with self.assertRaises(runner.Refused) as caught:
+                        runner.parse("case.feature", case["text"])
+                    self.assertEqual(caught.exception.line, case["refused"])
+                    continue
+                self.assertNotIn("reader_refused", case)
+                want = [(row, test["tags"]) for test in case["tests"]
+                        for row in (test["rows"] or [test["line"]])]
+                got = [(one["line"], sorted(set(t["name"] for t in one["tags"])))
+                       for one in runner.parse("case.feature", case["text"])["scenarios"]]
+                self.assertEqual(got, want)
+
+
 if __name__ == "__main__":
     unittest.main()
