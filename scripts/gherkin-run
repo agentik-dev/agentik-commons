@@ -70,6 +70,10 @@ CELL_ESCAPES = {"|": "|", "\\": "\\", "n": "\n"}
 PARAMETER = re.compile(r"<([^<>]*)>")
 NO_TITLE = "The tags here precede no Feature, Scenario or Examples line."
 HOLDS_STEPS = ("background", "scenario", "outline")
+# The after hook a scenario with no step of its own gets, so a report reader fails it too.
+NO_STEP = {"match": {"location": "gherkin-run: no step of its own"},
+           "result": {"status": "failed", "duration": 0,
+                      "error_message": "The scenario has no step of its own."}}
 
 STEPS = []  # (compiled pattern, function), in the order bound
 
@@ -383,6 +387,8 @@ def run_feature(feature, uri):
         finally:
             hooks = _cleanups(ctx)
             os.chdir(here)
+        if not steps:
+            hooks.append(NO_STEP)
         passed = bool(steps) and all(e["result"]["status"] == "passed"
                                             for e in ran + steps + hooks)
         element = {"id": "%s;%d" % (uri, one["line"]), "keyword": one["keyword"],

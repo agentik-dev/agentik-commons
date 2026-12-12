@@ -267,6 +267,24 @@ class ReportTest(Base):
                                                     "features/one.feature:7 passed full\n"))
 
 
+    def test_a_scenario_with_no_step_of_its_own_is_failed_in_the_report(self):
+        self.write("features/one.feature", (
+            "Feature: f\n  Background:\n    Given a widget\n\n  Scenario: empty\n\n"
+            "  Scenario Outline: none\n    Examples:\n      | a |\n      | 1 |\n      | 2 |\n"))
+        p = self.run_tool("--out", "out/report.json", "features")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        found, carried = [], []
+        for element in self.report()[0]["elements"]:
+            entries = element.get("steps", []) + element.get("after", [])
+            if element["type"] == "background":
+                carried += entries
+                continue
+            statuses = [e["result"]["status"] for e in carried + entries]
+            found.append((element["line"], bool(carried + element["steps"])
+                          and all(one == "passed" for one in statuses)))
+            carried = []
+        self.assertEqual(found, [(5, False), (10, False), (11, False)])
+
     def test_a_base_exception_fails_its_scenario_and_the_run_goes_on(self):
         self.write("features/steps/stop.py", "from gherkin_run import step\n\n\n"
                    "class Stop(BaseException):\n    pass\n\n\n"
