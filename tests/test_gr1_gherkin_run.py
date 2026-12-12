@@ -355,6 +355,32 @@ class StepsTest(Base):
             {"table": [["hi", "xhix"]], "text": None},
             {"table": None, "text": "say hi"}])
 
+    def test_a_background_table_reaches_the_step_as_rows_of_cells(self):
+        self.write("features/one.feature", (
+            "Feature: f\n  Background:\n    Given the step sees its argument\n"
+            "      | name | value |\n      | a    | 1     |\n"
+            "  Scenario: s\n    Given the step sees its argument\n      | name |\n"))
+        p = self.run_tool("--out", "out/report.json", "features")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        got = [json.loads(line) for line in self.read("argument.json").splitlines()]
+        self.assertEqual(got, [{"table": [["name", "value"], ["a", "1"]], "text": None},
+                               {"table": [["name"]], "text": None}])
+        steps = self.report()[0]["elements"][0]["steps"]
+        self.assertEqual(steps[0]["rows"], [{"cells": ["name", "value"]}, {"cells": ["a", "1"]}])
+
+    def test_a_background_doc_string_reaches_the_step_as_its_text(self):
+        self.write("features/one.feature", (
+            "Feature: f\n  Background:\n    Given the step sees its argument\n"
+            '      """\n      Scenario: held text\n        indented\n      """\n'
+            "  Scenario: s\n    Given a widget\n"))
+        p = self.run_tool("--out", "out/report.json", "features")
+        self.assertEqual((p.returncode, p.stdout), (0, "features/one.feature:8 passed s\n"),
+                         p.stderr)
+        got = [json.loads(line) for line in self.read("argument.json").splitlines()]
+        self.assertEqual(got, [{"table": None, "text": "Scenario: held text\n  indented"}])
+        steps = self.report()[0]["elements"][0]["steps"]
+        self.assertEqual(steps[0]["doc_string"]["value"], "Scenario: held text\n  indented")
+
     def test_tags_with_a_comment_and_an_english_header(self):
         self.write("features/one.feature", "# language: en\n@a @b # a note @c\nFeature: f\n"
                    "  @d  #e\n  Scenario: s\n    Given a widget\n")

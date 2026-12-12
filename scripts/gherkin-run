@@ -351,10 +351,11 @@ def _cleanups(ctx):
 def run_feature(feature, uri):
     """(the report's feature, whether every scenario passed)."""
     elements, ok, background = [], True, feature["background"]
+    carried = [] if background is None else [_step(s, {}) for s in background["steps"]]
     for one in feature["scenarios"]:
         ctx, ran, broken = Context(), [], False
         if background is not None:
-            ran, broken = _run(ctx, background["steps"], False)
+            ran, broken = _run(ctx, carried, False)
             elements.append({"keyword": background["keyword"], "name": background["name"],
                              "line": background["line"], "description": "",
                              "type": "background", "steps": ran})
